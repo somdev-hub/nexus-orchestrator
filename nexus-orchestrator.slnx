@@ -1,0 +1,10 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="Nexus.Orchestrator/Nexus.Orchestrator.csproj">
+    <Platform Solution="*|x64" Project="x64" />
+  </Project>
+  <Project Path="Nexus.Orchestrator.Core/Nexus.Orchestrator.Core.csproj" />
+  <Project Path="Nexus.Orchestrator.Core.Tests/Nexus.Orchestrator.Core.Tests.csproj" />
+</Solution>

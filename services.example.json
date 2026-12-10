@@ -1,0 +1,299 @@
+{
+  // Copy this file to services.json and adjust as needed.
+  // repoRoot is resolved relative to this file, so ".." points at the project nexus root.
+  "repoRoot": "..",
+  "profiles": {
+    "backend": [
+      "keycloak",
+      "iam",
+      "core",
+      "pms",
+      "dms",
+      "hr-backend",
+      "cms",
+      "nexusbuddy"
+    ],
+    "frontend": [
+      "hr-web",
+      "nexus-direct",
+      "nexus-admin",
+      "nexus-suite"
+    ],
+    "minimal": [
+      "iam",
+      "nexus-suite"
+    ],
+    "all": ["*"]
+  },
+  "services": [
+    {
+      "id": "keycloak",
+      "name": "Keycloak",
+      "group": "infrastructure",
+      "kind": "docker",
+      "command": "docker",
+      "args": ["compose", "-f", "nexus/iam/docker-compose.yml", "up", "-d"],
+      "stopCommand": "docker",
+      "stopArgs": ["compose", "-f", "nexus/iam/docker-compose.yml", "stop"],
+      "workingDirectory": "{repoRoot}",
+      "ports": [9090],
+      "health": {
+        "type": "http",
+        "url": "http://localhost:9090/realms/master",
+        "expectStatus": 200,
+        "timeoutSeconds": 5
+      },
+      "openUrl": "http://localhost:9090",
+      "autoStart": true
+    },
+    {
+      "id": "iam",
+      "name": "IAM",
+      "group": "backend",
+      "command": "mvn",
+      "args": ["spring-boot:run"],
+      "workingDirectory": "{repoRoot}/nexus/iam",
+      "envFile": "{repoRoot}/nexus/.env",
+      "ports": [8080],
+      "health": {
+        "type": "http",
+        "url": "http://localhost:8080/actuator/health",
+        "bodyContains": "\"status\":\"UP\"",
+        "timeoutSeconds": 5
+      },
+      "startupLogPattern": "Started \\w+Application in",
+      "dependsOn": ["keycloak"],
+      "startTimeoutSeconds": 240,
+      "restart": {
+        "policy": "on-failure",
+        "maxRestarts": 5,
+        "backoffSeconds": [2, 5, 10, 30]
+      },
+      "autoStart": true
+    },
+    {
+      "id": "core",
+      "name": "Core",
+      "group": "backend",
+      "command": "mvn",
+      "args": ["spring-boot:run"],
+      "workingDirectory": "{repoRoot}/nexus/core",
+      "envFile": "{repoRoot}/nexus/.env",
+      "ports": [8081],
+      "health": {
+        "type": "http",
+        "url": "http://localhost:8081/actuator/health",
+        "bodyContains": "\"status\":\"UP\"",
+        "timeoutSeconds": 5
+      },
+      "startupLogPattern": "Started \\w+Application in",
+      "dependsOn": ["iam"],
+      "startTimeoutSeconds": 240,
+      "restart": { "policy": "on-failure", "maxRestarts": 5, "backoffSeconds": [2, 5, 10, 30] },
+      "autoStart": true
+    },
+    {
+      "id": "pms",
+      "name": "PMS",
+      "group": "backend",
+      "command": "mvn",
+      "args": ["spring-boot:run"],
+      "workingDirectory": "{repoRoot}/nexus/pms",
+      "envFile": "{repoRoot}/nexus/.env",
+      "ports": [8083],
+      "health": {
+        "type": "http",
+        "url": "http://localhost:8083/actuator/health",
+        "bodyContains": "\"status\":\"UP\"",
+        "timeoutSeconds": 5
+      },
+      "startupLogPattern": "Started \\w+Application in",
+      "dependsOn": ["iam"],
+      "startTimeoutSeconds": 240,
+      "restart": { "policy": "on-failure", "maxRestarts": 5, "backoffSeconds": [2, 5, 10, 30] },
+      "autoStart": true
+    },
+    {
+      "id": "dms",
+      "name": "DMS",
+      "group": "backend",
+      "command": "mvn",
+      "args": ["spring-boot:run"],
+      "workingDirectory": "{repoRoot}/nexus/dms",
+      "envFile": "{repoRoot}/nexus/.env",
+      "ports": [8084],
+      "health": {
+        "type": "http",
+        "url": "http://localhost:8084/actuator/health",
+        "bodyContains": "\"status\":\"UP\"",
+        "timeoutSeconds": 5
+      },
+      "startupLogPattern": "Started \\w+Application in",
+      "dependsOn": ["iam"],
+      "startTimeoutSeconds": 240,
+      "restart": { "policy": "on-failure", "maxRestarts": 5, "backoffSeconds": [2, 5, 10, 30] },
+      "autoStart": true
+    },
+    {
+      "id": "hr-backend",
+      "name": "HR Backend",
+      "group": "backend",
+      "command": "mvn",
+      "args": ["spring-boot:run"],
+      "workingDirectory": "{repoRoot}/nexus/HR",
+      "envFile": "{repoRoot}/nexus/.env",
+      "ports": [8085],
+      "health": {
+        "type": "http",
+        "url": "http://localhost:8085/actuator/health",
+        "bodyContains": "\"status\":\"UP\"",
+        "timeoutSeconds": 5
+      },
+      "startupLogPattern": "Started \\w+Application in",
+      "dependsOn": ["iam"],
+      "startTimeoutSeconds": 240,
+      "restart": { "policy": "on-failure", "maxRestarts": 5, "backoffSeconds": [2, 5, 10, 30] },
+      "autoStart": true
+    },
+    {
+      "id": "cms",
+      "name": "CMS",
+      "group": "backend",
+      "command": "mvn",
+      "args": ["spring-boot:run"],
+      "workingDirectory": "{repoRoot}/nexus/CMS",
+      "envFile": "{repoRoot}/nexus/.env",
+      "ports": [8086],
+      "health": {
+        "type": "http",
+        "url": "http://localhost:8086/actuator/health",
+        "bodyContains": "\"status\":\"UP\"",
+        "timeoutSeconds": 5
+      },
+      "startupLogPattern": "Started \\w+Application in",
+      "dependsOn": ["iam"],
+      "startTimeoutSeconds": 240,
+      "restart": { "policy": "on-failure", "maxRestarts": 5, "backoffSeconds": [2, 5, 10, 30] },
+      "autoStart": false
+    },
+    {
+      "id": "nexusbuddy",
+      "name": "NexusBuddy",
+      "group": "backend",
+      "command": "mvn",
+      "args": ["spring-boot:run"],
+      "workingDirectory": "{repoRoot}/nexus/NexusBuddy",
+      "envFile": "{repoRoot}/nexus/.env",
+      "ports": [8087],
+      "health": {
+        "type": "http",
+        "url": "http://localhost:8087/actuator/health",
+        "bodyContains": "\"status\":\"UP\"",
+        "timeoutSeconds": 5
+      },
+      "startupLogPattern": "Started \\w+Application in",
+      "dependsOn": ["iam"],
+      "startTimeoutSeconds": 240,
+      "restart": { "policy": "on-failure", "maxRestarts": 5, "backoffSeconds": [2, 5, 10, 30] },
+      "autoStart": false
+    },
+    {
+      "id": "redis-local",
+      "name": "Redis (local)",
+      "group": "infrastructure",
+      "kind": "endpoint",
+      "ports": [6060],
+      "health": {
+        "type": "tcp",
+        "host": "localhost",
+        "port": 6060,
+        "timeoutSeconds": 3
+      },
+      "autoStart": false
+    },
+    {
+      "id": "hr-web",
+      "name": "HR Web",
+      "group": "frontend",
+      "command": "npm",
+      "args": ["run", "dev"],
+      "workingDirectory": "{repoRoot}/nexus-ui/hr",
+      "ports": [3000],
+      "health": {
+        "type": "http",
+        "url": "http://localhost:3000/",
+        "expectStatus": 200,
+        "timeoutSeconds": 5
+      },
+      "startupLogPattern": "Ready in",
+      "dependsOn": ["iam"],
+      "startTimeoutSeconds": 300,
+      "openUrl": "http://localhost:3000",
+      "restart": { "policy": "on-failure", "maxRestarts": 3, "backoffSeconds": [2, 5, 10] },
+      "autoStart": true
+    },
+    {
+      "id": "nexus-direct",
+      "name": "Nexus Direct",
+      "group": "frontend",
+      "command": "npm",
+      "args": ["run", "dev"],
+      "workingDirectory": "{repoRoot}/nexus-ui/nexus-direct",
+      "ports": [3001],
+      "health": {
+        "type": "http",
+        "url": "http://localhost:3001/",
+        "expectStatus": 200,
+        "timeoutSeconds": 5
+      },
+      "startupLogPattern": "Ready in",
+      "dependsOn": ["iam"],
+      "startTimeoutSeconds": 300,
+      "openUrl": "http://localhost:3001",
+      "restart": { "policy": "on-failure", "maxRestarts": 3, "backoffSeconds": [2, 5, 10] },
+      "autoStart": true
+    },
+    {
+      "id": "nexus-admin",
+      "name": "Nexus Admin",
+      "group": "frontend",
+      "command": "npm",
+      "args": ["run", "dev"],
+      "workingDirectory": "{repoRoot}/nexus-ui/nexus-admin",
+      "ports": [3002],
+      "health": {
+        "type": "http",
+        "url": "http://localhost:3002/",
+        "expectStatus": 200,
+        "timeoutSeconds": 5
+      },
+      "startupLogPattern": "Ready in",
+      "dependsOn": ["iam"],
+      "startTimeoutSeconds": 300,
+      "openUrl": "http://localhost:3002",
+      "restart": { "policy": "on-failure", "maxRestarts": 3, "backoffSeconds": [2, 5, 10] },
+      "autoStart": true
+    },
+    {
+      "id": "nexus-suite",
+      "name": "Nexus Suite",
+      "group": "frontend",
+      "command": "npm",
+      "args": ["run", "dev"],
+      "workingDirectory": "{repoRoot}/nexus-ui/nexus-suite",
+      "ports": [3003],
+      "health": {
+        "type": "http",
+        "url": "http://localhost:3003/",
+        "expectStatus": 200,
+        "timeoutSeconds": 5
+      },
+      "startupLogPattern": "Ready in",
+      "dependsOn": ["iam"],
+      "startTimeoutSeconds": 300,
+      "openUrl": "http://localhost:3003",
+      "restart": { "policy": "on-failure", "maxRestarts": 3, "backoffSeconds": [2, 5, 10] },
+      "autoStart": true
+    }
+  ]
+}

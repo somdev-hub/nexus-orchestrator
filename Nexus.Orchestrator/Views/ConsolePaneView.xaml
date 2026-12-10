@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Nexus.Orchestrator.Views.ConsolePaneView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:vm="using:Nexus.Orchestrator.ViewModels"
+    MinHeight="240"
+    d:DesignHeight="280"
+    d:DesignWidth="480"
+    mc:Ignorable="d">
+
+    <Border
+        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+        BorderThickness="1"
+        CornerRadius="8">
+        <Grid RowDefinitions="Auto,*">
+
+            <Grid
+                Padding="12,8"
+                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                ColumnDefinitions="Auto,*,Auto"
+                ColumnSpacing="10">
+                <Ellipse
+                    Width="9"
+                    Height="9"
+                    VerticalAlignment="Center"
+                    Fill="{x:Bind Pane.Service.StatusBrush, Mode=OneWay}" />
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                    <TextBlock
+                        FontSize="13"
+                        FontWeight="SemiBold"
+                        Text="{x:Bind Pane.Service.Name}"
+                        TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        FontSize="11"
+                        Foreground="{x:Bind Pane.Service.StatusBrush, Mode=OneWay}"
+                        Text="{x:Bind Pane.Service.StatusText, Mode=OneWay}" />
+                </StackPanel>
+
+                <Button
+                    Grid.Column="2"
+                    Padding="6"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="Open full logs"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Command="{x:Bind Pane.ActivateCommand}"
+                    ToolTipService.ToolTip="Open full logs">
+                    <FontIcon FontSize="12" Glyph="&#xE76C;" />
+                </Button>
+            </Grid>
+
+            <Grid Grid.Row="1" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+                <ListView
+                    x:Name="PaneLogList"
+                    Padding="8,4"
+                    HorizontalAlignment="Stretch"
+                    ItemsSource="{x:Bind Pane.Lines, Mode=OneWay}"
+                    ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                    ScrollViewer.HorizontalScrollMode="Enabled"
+                    SelectionMode="None"
+                    ShowsScrollingPlaceholders="False">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="MinHeight" Value="0" />
+                            <Setter Property="Padding" Value="0,1" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="vm:LogLineViewModel">
+                            <TextBlock
+                                FontFamily="Cascadia Mono,Consolas"
+                                FontSize="12"
+                                Foreground="{x:Bind Foreground}"
+                                IsTextSelectionEnabled="True"
+                                Text="{x:Bind Text}"
+                                TextWrapping="NoWrap"
+                                ToolTipService.ToolTip="{x:Bind Text}" />
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+
+                <TextBlock
+                    Margin="12"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                    Text="Waiting for output…"
+                    Visibility="{x:Bind Pane.IsEmpty, Mode=OneWay}" />
+            </Grid>
+        </Grid>
+    </Border>
+</UserControl>

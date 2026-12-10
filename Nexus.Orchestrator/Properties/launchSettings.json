@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "Nexus.Orchestrator (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "Nexus.Orchestrator (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
