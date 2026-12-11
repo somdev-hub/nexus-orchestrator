@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentDialog
+    x:Class="Nexus.Orchestrator.Views.ServiceEditorDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    PrimaryButtonClick="OnPrimaryButtonClick"
+    PrimaryButtonText="Add service"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <ContentDialog.Resources>
+        <!--  The default content width is too narrow for the two-column editor.  -->
+        <x:Double x:Key="ContentDialogMaxWidth">800</x:Double>
+    </ContentDialog.Resources>
+
+    <ScrollViewer
+        MaxHeight="600"
+        HorizontalScrollBarVisibility="Disabled"
+        HorizontalScrollMode="Disabled"
+        VerticalScrollBarVisibility="Auto"
+        VerticalScrollMode="Auto">
+        <StackPanel Width="740" Spacing="12">
+            <TextBlock
+                FontSize="12"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="Point at the service folder. The type, name, and commands are detected from pom.xml, package.json, or a Docker Compose file, and everything stays editable."
+                TextWrapping="Wrap" />
+
+            <StackPanel Spacing="4">
+                <TextBlock FontSize="12" Text="Root location" />
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                    <TextBox
+                        x:Name="RootBox"
+                        PlaceholderText="C:\path\to\service" />
+                    <Button
+                        Grid.Column="1"
+                        Click="OnBrowseClick"
+                        Content="Browse…" />
+                    <Button
+                        Grid.Column="2"
+                        Click="OnDetectClick"
+                        Content="Detect" />
+                </Grid>
+                <TextBlock
+                    x:Name="DetectionText"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <StackPanel Spacing="4">
+                    <TextBlock FontSize="12" Text="Service name" />
+                    <TextBox x:Name="NameBox" PlaceholderText="IAM" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock FontSize="12" Text="Type" />
+                    <ComboBox
+                        x:Name="TypeBox"
+                        HorizontalAlignment="Stretch"
+                        SelectedIndex="0">
+                        <ComboBoxItem Content="Backend" />
+                        <ComboBoxItem Content="Frontend" />
+                        <ComboBoxItem Content="Docker" />
+                    </ComboBox>
+                </StackPanel>
+            </Grid>
+
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <StackPanel Spacing="4">
+                    <TextBlock FontSize="12" Text="Start command" />
+                    <TextBox x:Name="CommandBox" PlaceholderText="mvn" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock FontSize="12" Text="Start arguments" />
+                    <TextBox x:Name="ArgsBox" PlaceholderText="spring-boot:run" />
+                </StackPanel>
+            </Grid>
+
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <StackPanel Spacing="4">
+                    <TextBlock FontSize="12" Text="Stop command (optional)" />
+                    <TextBox x:Name="StopCommandBox" PlaceholderText="docker" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock FontSize="12" Text="Stop arguments" />
+                    <TextBox x:Name="StopArgsBox" PlaceholderText="compose stop" />
+                </StackPanel>
+            </Grid>
+
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <StackPanel Spacing="4">
+                    <TextBlock FontSize="12" Text="Port (optional)" />
+                    <TextBox x:Name="PortBox" PlaceholderText="8080" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock FontSize="12" Text="Health URL (optional)" />
+                    <TextBox x:Name="HealthBox" PlaceholderText="http://localhost:8080/actuator/health" />
+                </StackPanel>
+            </Grid>
+
+            <TextBlock
+                FontSize="12"
+                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                Text="The service runs from the root location. Stop command and health URL are optional: processes are stopped with a job-object tree kill when no stop command is set."
+                TextWrapping="Wrap" />
+
+            <InfoBar
+                x:Name="ErrorBar"
+                IsClosable="False"
+                IsOpen="False"
+                Severity="Error" />
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

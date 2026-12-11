@@ -14,13 +14,18 @@ public sealed class LogLineViewModel
 
     private readonly bool _standardErrorIsError;
 
-    public LogLineViewModel(LogLine line, bool showService, bool treatStandardErrorAsError = true)
+    public LogLineViewModel(
+        LogLine line,
+        bool showService,
+        bool treatStandardErrorAsError = true,
+        string? highlight = null)
     {
         Timestamp = line.Timestamp.ToLocalTime();
         ServiceId = line.ServiceId;
         Text = showService
             ? $"{Timestamp:HH:mm:ss.fff} [{line.ServiceId}] {line.Text}"
             : $"{Timestamp:HH:mm:ss.fff} {line.Text}";
+        Highlight = highlight ?? string.Empty;
 
         IsStandardError = line.Stream == LogStream.StandardError;
         _standardErrorIsError = treatStandardErrorAsError;
@@ -35,6 +40,9 @@ public sealed class LogLineViewModel
     public string ServiceId { get; }
 
     public string Text { get; }
+
+    /// <summary>Active log filter, highlighted inside <see cref="Text"/>.</summary>
+    public string Highlight { get; }
 
     public bool IsError { get; }
 

@@ -6,6 +6,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:vm="using:Nexus.Orchestrator.ViewModels"
+    xmlns:views="using:Nexus.Orchestrator.Views"
     MinHeight="240"
     d:DesignHeight="280"
     d:DesignWidth="480"
@@ -73,17 +74,38 @@
                     </ListView.ItemContainerStyle>
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="vm:LogLineViewModel">
-                            <TextBlock
+                            <RichTextBlock
                                 FontFamily="Cascadia Mono,Consolas"
                                 FontSize="12"
-                                Foreground="{x:Bind Foreground}"
                                 IsTextSelectionEnabled="True"
-                                Text="{x:Bind Text}"
-                                TextWrapping="NoWrap"
-                                ToolTipService.ToolTip="{x:Bind Text}" />
+                                views:AnsiTextBehavior.Text="{x:Bind Text}"
+                                views:AnsiTextBehavior.DefaultForeground="{x:Bind Foreground}" />
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
+
+                <ToggleButton
+                    x:Name="WrapToggle"
+                    Margin="0,6,8,0"
+                    Padding="6"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    AutomationProperties.Name="Wrap long lines"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    IsChecked="False"
+                    ToolTipService.ToolTip="Wrap long lines">
+                    <Path
+                        Width="18"
+                        Height="18"
+                        Data="M1.5,4 L16.5,4 M1.5,9 L13,9 A2.5,2.5 0 0 1 13,14 L7,14 M9,12 L7,14 L9,16 M1.5,14 L5,14"
+                        Stretch="Uniform"
+                        Stroke="{ThemeResource TextFillColorPrimaryBrush}"
+                        StrokeEndLineCap="Round"
+                        StrokeLineJoin="Round"
+                        StrokeStartLineCap="Round"
+                        StrokeThickness="1.6" />
+                </ToggleButton>
 
                 <TextBlock
                     Margin="12"

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -71,49 +72,162 @@ public static class ConfigLoader
         }
 
         config.Services ??= new List<ServiceDefinition>();
+        config.Workspaces ??= new List<WorkspaceDefinition>();
         config.Profiles = new Dictionary<string, List<string>>(
             config.Profiles ?? new Dictionary<string, List<string>>(),
             StringComparer.OrdinalIgnoreCase);
 
-        if (!PathResolver.TryResolveRepoRoot(config.RepoRoot, repoRootOverride, configDirectory, out var repoRoot, out var rootError))
+        if (config.Workspaces.Count == 0 &&
+            (config.Services.Count > 0 || config.RepoRoot is not null || config.Profiles.Count > 0))
         {
-            issues.Add(ValidationIssue.Error(rootError ?? "Could not resolve repoRoot."));
-            repoRoot = configDirectory;
+            config.Workspaces.Add(CreateLegacyWorkspace(config, configDirectory, repoRootOverride));
+        }
+        else if (config.Workspaces.Count > 0 &&
+                 (config.Services.Count > 0 || config.RepoRoot is not null || config.Profiles.Count > 0))
+        {
+            issues.Add(ValidationIssue.Warning(
+                "The document defines both workspaces and legacy top-level services; the legacy entries are ignored."));
         }
 
-        config.ResolvedRepoRoot = repoRoot;
-        if (!Directory.Exists(repoRoot))
+        var workspaceIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var workspace in config.Workspaces)
         {
-            issues.Add(ValidationIssue.Warning($"Repository root does not exist: {repoRoot}"));
-        }
-
-        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var service in config.Services)
-        {
-            if (service is null)
+            if (workspace is null)
             {
-                issues.Add(ValidationIssue.Error("A service entry is null."));
+                issues.Add(ValidationIssue.Error("A workspace entry is null."));
                 continue;
             }
 
-            NormalizeService(service, repoRoot, issues);
+            NormalizeWorkspace(workspace, configDirectory, issues);
+
+            if (workspace.Id.Length > 0 && !workspaceIds.Add(workspace.Id))
+            {
+                issues.Add(ValidationIssue.Error($"Duplicate workspace id '{workspace.Id}'."));
+            }
+        }
+
+        var requestedWorkspace = config.ActiveWorkspace;
+        if (string.IsNullOrWhiteSpace(requestedWorkspace) || !config.UseWorkspace(requestedWorkspace))
+        {
+            if (!string.IsNullOrWhiteSpace(requestedWorkspace) && config.Workspaces.Count > 0)
+            {
+                issues.Add(ValidationIssue.Warning(
+                    $"Unknown activeWorkspace '{requestedWorkspace}'; using the first workspace."));
+            }
+
+            config.UseFirstWorkspace();
+        }
+
+        return new ConfigLoadResult { Config = config, Issues = issues };
+    }
+
+    private static WorkspaceDefinition CreateLegacyWorkspace(
+        OrchestratorConfig config,
+        string configDirectory,
+        string? repoRootOverride)
+    {
+        var candidate = FirstNonEmpty(
+            repoRootOverride,
+            config.RepoRoot,
+            Environment.GetEnvironmentVariable("NEXUS_REPO")) ?? ".";
+
+        var displayName = "Workspace";
+        if (PathResolver.TryResolve(candidate, configDirectory, out var resolvedRoot, out _))
+        {
+            displayName = DisplayNameForPath(resolvedRoot);
+        }
+
+        return new WorkspaceDefinition
+        {
+            Id = ConfigIdentity.Slugify(displayName, "workspace"),
+            Name = displayName,
+            Root = candidate,
+            Profiles = config.Profiles,
+            Services = config.Services
+        };
+    }
+
+    private static void NormalizeWorkspace(
+        WorkspaceDefinition workspace,
+        string configDirectory,
+        ICollection<ValidationIssue> issues)
+    {
+        workspace.Id = ConfigIdentity.Slugify(
+            string.IsNullOrWhiteSpace(workspace.Id) ? workspace.Name : workspace.Id,
+            "workspace");
+        workspace.Name = string.IsNullOrWhiteSpace(workspace.Name) ? workspace.Id : workspace.Name.Trim();
+        workspace.Profiles = new Dictionary<string, List<string>>(
+            workspace.Profiles ?? new Dictionary<string, List<string>>(),
+            StringComparer.OrdinalIgnoreCase);
+        workspace.Services ??= new List<ServiceDefinition>();
+
+        var rootValue = string.IsNullOrWhiteSpace(workspace.Root) ? "." : workspace.Root.Trim();
+        if (PathResolver.TryResolve(rootValue, configDirectory, out var resolvedRoot, out var rootError))
+        {
+            workspace.ResolvedRoot = resolvedRoot;
+            if (!Directory.Exists(resolvedRoot))
+            {
+                issues.Add(ValidationIssue.Warning(
+                    $"[{workspace.Name}] Workspace root does not exist: {resolvedRoot}"));
+            }
+        }
+        else
+        {
+            issues.Add(ValidationIssue.Error(
+                $"[{workspace.Name}] {rootError ?? "Could not resolve the workspace root."}"));
+            workspace.ResolvedRoot = configDirectory;
+        }
+
+        var serviceIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var service in workspace.Services)
+        {
+            if (service is null)
+            {
+                issues.Add(ValidationIssue.Error($"[{workspace.Name}] A service entry is null."));
+                continue;
+            }
+
+            NormalizeService(service, workspace.ResolvedRoot!, issues);
 
             if (service.Id.Length == 0)
             {
                 continue;
             }
 
-            if (!ids.Add(service.Id))
+            if (!serviceIds.Add(service.Id))
             {
-                issues.Add(ValidationIssue.Error($"Duplicate service id '{service.Id}'.", service.Id));
+                issues.Add(ValidationIssue.Error(
+                    $"[{workspace.Name}] Duplicate service id '{service.Id}'.", service.Id));
             }
         }
 
-        ValidateDependencies(config, issues);
-        ValidateProfiles(config, issues);
-
-        return new ConfigLoadResult { Config = config, Issues = issues };
+        ValidateDependencies(workspace.Services, issues);
+        ValidateProfiles(workspace.Profiles, workspace.Services, issues);
     }
+
+    private static string DisplayNameForPath(string path)
+    {
+        try
+        {
+            var trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var name = Path.GetFileName(trimmed);
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return "Workspace";
+            }
+
+            return CultureInfo.InvariantCulture.TextInfo.ToTitleCase(
+                name.Replace('-', ' ').Replace('_', ' '));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return "Workspace";
+        }
+    }
+
+    private static string? FirstNonEmpty(params string?[] values) =>
+        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+
 
     private static void NormalizeService(
         ServiceDefinition service,
@@ -261,6 +375,26 @@ public static class ConfigLoader
             environment[pair.Key] = pair.Value;
         }
 
+        // Force ANSI color output for common tools that detect TTY
+        // These are only applied if not explicitly set by the user
+        if (!environment.ContainsKey("FORCE_COLOR"))
+            environment["FORCE_COLOR"] = "1";
+        if (!environment.ContainsKey("TERM"))
+            environment["TERM"] = "xterm-256color";
+        if (!environment.ContainsKey("ANSICON"))
+            environment["ANSICON"] = "1";
+        if (!environment.ContainsKey("COLORTERM"))
+            environment["COLORTERM"] = "truecolor";
+        // Spring Boot
+        if (!environment.ContainsKey("SPRING_OUTPUT_ANSI_ENABLED"))
+            environment["SPRING_OUTPUT_ANSI_ENABLED"] = "ALWAYS";
+        // Maven/Jansi disables ANSI when output is redirected unless explicitly forced.
+        if (!environment.ContainsKey("MAVEN_OPTS"))
+            environment["MAVEN_OPTS"] = "-Djansi.force=true";
+        // Node/npm
+        if (!environment.ContainsKey("NPM_CONFIG_COLOR"))
+            environment["NPM_CONFIG_COLOR"] = "always";
+
         service.EffectiveEnvironment = environment;
 
         ValidateHealth(service, issues);
@@ -348,11 +482,11 @@ public static class ConfigLoader
     }
 
     private static void ValidateDependencies(
-        OrchestratorConfig config,
+        IReadOnlyList<ServiceDefinition> services,
         ICollection<ValidationIssue> issues)
     {
         var byId = new Dictionary<string, ServiceDefinition>(StringComparer.OrdinalIgnoreCase);
-        foreach (var service in config.Services.Where(s => s is not null))
+        foreach (var service in services.Where(s => s is not null))
         {
             if (service.Id.Length > 0)
             {
@@ -360,7 +494,7 @@ public static class ConfigLoader
             }
         }
 
-        foreach (var service in config.Services.Where(s => s is not null))
+        foreach (var service in services.Where(s => s is not null))
         {
             if (service.DependsOn is null)
             {
@@ -436,21 +570,22 @@ public static class ConfigLoader
     }
 
     private static void ValidateProfiles(
-        OrchestratorConfig config,
+        Dictionary<string, List<string>> profiles,
+        IReadOnlyList<ServiceDefinition> services,
         ICollection<ValidationIssue> issues)
     {
         var ids = new HashSet<string>(
-            config.Services.Where(s => s is not null).Select(s => s.Id),
+            services.Where(s => s is not null).Select(s => s.Id),
             StringComparer.OrdinalIgnoreCase);
 
-        foreach (var name in config.Profiles.Keys.ToList())
+        foreach (var name in profiles.Keys.ToList())
         {
             if (string.IsNullOrWhiteSpace(name))
             {
                 issues.Add(ValidationIssue.Warning("A profile has an empty name."));
             }
 
-            var entries = config.Profiles[name] ?? new List<string>();
+            var entries = profiles[name] ?? new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var normalized = new List<string>();
 
@@ -479,7 +614,7 @@ public static class ConfigLoader
                 normalized.Add(id);
             }
 
-            config.Profiles[name] = normalized;
+            profiles[name] = normalized;
         }
     }
 

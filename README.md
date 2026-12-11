@@ -3,12 +3,13 @@
 Native Windows desktop app (WinUI 3, no Electron/WebView) that starts, stops, restarts,
 and monitors every Nexus service from one window.
 
-**Status:** Phases 0–2 are implemented: unpackaged x64 skeleton, the complete engine
-(config loader, command resolver, process manager, job objects, bounded log pipeline,
-health probes, restart policy, port ownership), and the WinUI shell (dashboard with
-split-console tiles and bulk/subset controls, Settings-style service list with per-service
-logs, start/stop/restart, profiles). The suite has 66 tests, including real process and
-log integration tests.
+**Status:** Phases 0–2 are implemented, with workspace-aware configuration and in-app
+service management: unpackaged x64 skeleton, the complete engine (config loader, command
+resolver, process manager, job objects, bounded log pipeline, health probes, restart policy,
+port ownership), and the WinUI shell (dashboard with split-console tiles and bulk/subset
+controls, Settings-style service list, per-service logs, workspaces, add/edit/remove
+services with project detection, start/stop/restart, profiles). The suite has 89 tests,
+including real process and log integration tests.
 
 See [`DEVELOPMENT-PLAN.md`](DEVELOPMENT-PLAN.md) for the full roadmap, architecture, config
 schema, and engineering decisions.
@@ -59,12 +60,39 @@ and not required for development.
 
 ## Configuration
 
-1. Copy `services.example.json` to `services.json` (gitignored).
-2. `repoRoot` defaults to `..`, which resolves to the `project nexus` root when the config
-   sits next to the app.
-3. Adjust commands, ports, profiles, and health checks as needed.
+1. Copy `services.example.json` to `services.json` (gitignored) if you want to edit it by
+   hand, or just launch the app: the curated template loads first and every change is saved
+   to `services.json` next to it.
+2. The document holds one or more **workspaces**. A workspace is a named root folder plus
+   its own service list; `{repoRoot}` inside a service resolves to that workspace's root.
+3. The document adapts itself to edits made in the app: adding/removing services and
+   workspaces writes `services.json` atomically. The template itself is never rewritten.
+4. Older flat documents (`repoRoot` + `services` at the top level) still load: the loader
+   imports them as a workspace named after the root folder and saves them in the new shape
+   on the next change.
 
-`services.example.json` already contains the 13 known targets:
+```jsonc
+{
+  "activeWorkspace": "nexus",
+  "workspaces": [
+    {
+      "id": "nexus",
+      "name": "Project Nexus",
+      "root": "..",                    // resolved against services.json; {repoRoot} = this
+      "profiles": { "all": ["*"] },
+      "services": [ /* see Service definitions below */ ]
+    },
+    {
+      "id": "demo",
+      "name": "Demo",
+      "root": "C:\\work\\demo",
+      "services": []
+    }
+  ]
+}
+```
+
+`services.example.json` already contains the 13 known targets in the legacy flat format:
 
 - Keycloak (Docker, 9090)
 - IAM (8080), Core (8081), PMS (8083), DMS (8084), HR backend (8085), CMS (8086),
@@ -86,21 +114,36 @@ The left navigation has two sections.
   Profiles and the explicit "Start auto-start set" button live on the second row.
 - **Split consoles** — every service that is running, starting, or unhealthy gets its own
   console tile, tiled like Windows Terminal panes and sorted by catalog order. Each tile
-  follows the service output live; the chevron opens that service in the Services tab.
-  Monitor-only endpoints (Redis) do not get a console.
+  follows the service output live and has a floating **Wrap** toggle in its top-right corner
+  for long lines; the chevron opens that service in the Services tab. Restarting a service
+  clears its tile first. Monitor-only endpoints (Redis) do not get a console.
 - **Status** — running / starting / attention / stopped counts in the header.
 
 ### Services
 
+- **Workspace bar** — the active workspace picker plus **New workspace**, **Edit**, and
+  **Remove**, and the **Add service** button. Each workspace has its own root folder and
+  service list; switching workspaces stops the previous services, reloads the engine, and
+  remembers the choice in `services.json`.
 - **Settings-style list** — every target is a rounded
   [`SettingsCard`](https://github.com/CommunityToolkit/Windows) (4 px apart) with a monochrome
   header icon, name, detail line (ports / PID / health), and the status dot in the trailing
   content, matching Windows 11 Settings. Sections are **Docker / Backend / Frontend /
   Infrastructure**, each with a count; Docker targets always get their own section, and
-  everything else follows the service's `group` field.
+  everything else follows the service's `group` field. An empty workspace shows a short
+  "add your first service" state instead of a blank page.
+- **Add / edit service** — point at a folder and the type, name, start/stop commands, port,
+  and health URL are detected from `pom.xml` (backend, `mvn spring-boot:run`, Spring port),
+  `package.json` (frontend or backend depending on dependencies, `npm run dev`, Vite/CRA/
+  Angular ports), or a Docker Compose file (`docker compose up -d`/`stop`, first host port).
+  Everything in the dialog stays editable — name, type (Backend / Frontend / Docker),
+  commands, arguments, port, and health URL. New services are written relative to the
+  workspace root (`{repoRoot}/…`) so the catalog stays portable.
 - **Service detail** — select any row (or a dashboard console) to open its full log, live
-  filter, Start / Stop / Restart, Open URL, and Clear. Health checks and telemetry will live
-  here later. The back arrow returns to the list.
+  filter, Start / Stop / Restart, **Open** (opens the service's project folder in File
+  Explorer), Edit, Remove, and Clear. Filtering highlights every match in the log, and
+  restarting clears the visible output before the new run. Health checks and telemetry will
+  live here later. The back arrow returns to the list.
 
 The log view follows the tail, colours stderr/errors, filters live, and keeps at most 3000
 lines in the UI (250 per dashboard tile). Nothing is started automatically on launch, so a
@@ -115,8 +158,8 @@ Key fields (full schema in `DEVELOPMENT-PLAN.md` §5):
 
 - `command` + `args` — resolved through `PATH`/`PATHEXT`; `.cmd`/`.bat` shims such as
   `npm` and `mvn` are wrapped in `cmd.exe`.
-- `workingDirectory`, `envFile`, `env` — `{repoRoot}` is expanded; env-file values are
-  merged and explicit `env` wins.
+- `workingDirectory`, `envFile`, `env` — `{repoRoot}` expands to the active workspace root;
+  env-file values are merged and explicit `env` wins.
 - `health` — `http` (status + optional body match) or `tcp`.
 - `dependsOn` — dependency-ordered Start All (topological, validated for cycles).
 - `restart` — `never` / `on-failure` / `always`, with backoff and crash-loop limits.
@@ -146,6 +189,11 @@ The suite currently covers:
 
 - `.env` parsing (comments, quotes, escapes)
 - config validation (duplicates, unknown dependencies, cycles, profiles, health)
+- workspace documents: active workspace flattening, legacy migration, duplicate/unknown
+  workspace ids, writer round-trips, `{repoRoot}` scoping per workspace
+- service detection from `pom.xml` (name + Spring port), `package.json` (Vite/CRA/Angular
+  ports, Node backends), Docker Compose (service name + host port), and lone Dockerfiles
+- id slugs and unique suffixes; command-line splitting/escaping round-trips
 - Windows command resolution (`npm`/`mvn` shims, `.ps1`, spaces, argument escaping)
 - real process lifecycle: stdout capture, environment passing, tree kill, restart,
   duplicate-start rejection, clean shutdown

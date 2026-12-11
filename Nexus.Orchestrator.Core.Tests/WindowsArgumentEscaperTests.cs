@@ -23,4 +23,22 @@ public sealed class WindowsArgumentEscaperTests
 
         Assert.Equal("run \"hello world\" \"\"", result);
     }
+
+    [Theory]
+    [InlineData("run dev", new[] { "run", "dev" })]
+    [InlineData("  run   dev  ", new[] { "run", "dev" })]
+    [InlineData("\"hello world\" x", new[] { "hello world", "x" })]
+    [InlineData("", new string[0])]
+    public void Splits_a_command_line(string input, string[] expected)
+    {
+        Assert.Equal(expected, WindowsArgumentEscaper.Split(input));
+    }
+
+    [Fact]
+    public void Split_round_trips_escaped_arguments()
+    {
+        var arguments = new[] { "run", "hello world", "", "a\"b", "a b\\", "a\\\\\"b" };
+
+        Assert.Equal(arguments, WindowsArgumentEscaper.Split(WindowsArgumentEscaper.Join(arguments)));
+    }
 }

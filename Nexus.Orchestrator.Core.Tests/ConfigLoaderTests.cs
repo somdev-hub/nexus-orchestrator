@@ -58,10 +58,39 @@ public sealed class ConfigLoaderTests
         Assert.Equal("explicit", service.EffectiveEnvironment["FOO"]);
         Assert.Equal("hello world", service.EffectiveEnvironment["QUOTED"]);
         Assert.Equal("qux", service.EffectiveEnvironment["BAZ"]);
+        Assert.Equal("-Djansi.force=true", service.EffectiveEnvironment["MAVEN_OPTS"]);
         Assert.Equal(RestartPolicy.OnFailure, service.Restart.Policy);
         Assert.NotNull(service.StartupLogRegex);
         Assert.Matches(service.StartupLogRegex!, "Started IamApplication in 3.2 seconds");
         Assert.Equal(new[] { "iam" }, config.ExpandProfile("backend"));
+    }
+
+    [Fact]
+    public void Preserves_explicit_ANSI_environment_settings()
+    {
+        using var temp = new TempDirectory();
+        var json = $$"""
+            {
+              "repoRoot": "{{TempDirectory.JsonPath(temp.Path)}}",
+              "services": [
+                {
+                  "id": "iam",
+                  "command": "java",
+                  "env": {
+                    "FORCE_COLOR": "0",
+                    "MAVEN_OPTS": "-Xmx1g"
+                  }
+                }
+              ]
+            }
+            """;
+
+        var result = ConfigLoader.Parse(json, temp.Path);
+
+        Assert.True(result.IsValid, string.Join(Environment.NewLine, result.Issues));
+        var service = Assert.Single(result.Config!.Services);
+        Assert.Equal("0", service.EffectiveEnvironment["FORCE_COLOR"]);
+        Assert.Equal("-Xmx1g", service.EffectiveEnvironment["MAVEN_OPTS"]);
     }
 
     [Fact]

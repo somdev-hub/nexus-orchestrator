@@ -85,48 +85,26 @@ public sealed class ServiceItemViewModel : ObservableObject
     public bool CanStop =>
         _status is ServiceStatus.Running or ServiceStatus.Starting or ServiceStatus.Unhealthy;
 
+    /// <summary>Compact tooltip: the command line that will run, or the monitor note.</summary>
     public string Tooltip
     {
         get
         {
-            var parts = new List<string>
+            if (Definition.Kind == ServiceKind.Endpoint)
             {
-                $"Id: {Id}",
-                $"Kind: {Definition.Kind}",
-                $"Group: {Group}"
-            };
-
-            if (!string.IsNullOrWhiteSpace(Definition.Command))
-            {
-                var args = Definition.Args.Count > 0 ? " " + string.Join(' ', Definition.Args) : string.Empty;
-                parts.Add($"Command: {Definition.Command}{args}");
+                return "Monitored only";
             }
 
-            if (!string.IsNullOrWhiteSpace(Definition.ResolvedWorkingDirectory))
+            if (string.IsNullOrWhiteSpace(Definition.Command))
             {
-                parts.Add($"Working directory: {Definition.ResolvedWorkingDirectory}");
+                return "No command configured";
             }
 
-            if (!string.IsNullOrWhiteSpace(Definition.Health?.Url))
-            {
-                parts.Add($"Health: {Definition.Health.Url}");
-            }
-            else if (Definition.Health?.Type == HealthCheckType.Tcp)
-            {
-                parts.Add($"Health: tcp {Definition.Health.Host}:{Definition.Health.Port}");
-            }
+            var args = Definition.Args.Count > 0
+                ? " " + string.Join(' ', Definition.Args)
+                : string.Empty;
 
-            if (Definition.DependsOn.Count > 0)
-            {
-                parts.Add($"Depends on: {string.Join(", ", Definition.DependsOn)}");
-            }
-
-            if (!string.IsNullOrWhiteSpace(Definition.OpenUrl))
-            {
-                parts.Add($"URL: {Definition.OpenUrl}");
-            }
-
-            return string.Join(Environment.NewLine, parts);
+            return Definition.Command + args;
         }
     }
 

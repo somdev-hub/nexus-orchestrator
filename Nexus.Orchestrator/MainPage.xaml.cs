@@ -2,8 +2,15 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using Nexus.Orchestrator.Core.Logs;
 using Nexus.Orchestrator.ViewModels;
+using Nexus.Orchestrator.Views;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
 
 namespace Nexus.Orchestrator;
 
@@ -26,6 +33,20 @@ public sealed partial class MainPage : Page
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
 
         Nav.SelectedItem = DashboardNavItem;
+
+        // Catch every path that flips the toggle, including UI Automation.
+        ServicesWrapToggle.RegisterPropertyChangedCallback(
+            ToggleButton.IsCheckedProperty,
+            OnServicesWrapChanged);
+
+        LogList.ContainerContentChanging += OnLogContainerContentChanging;
+        LogList.SizeChanged += (_, _) =>
+        {
+            if (ServicesWrapToggle.IsChecked == true)
+            {
+                ApplyServicesWrap();
+            }
+        };
     }
 
     public MainViewModel ViewModel { get; }
@@ -69,7 +90,180 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private async void OnAddServiceClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.ActiveWorkspace is not { } workspace)
+        {
+            return;
+        }
+
+        var dialog = new ServiceEditorDialog(workspace.Root)
+        {
+            XamlRoot = XamlRoot
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary && dialog.Result is { } service)
+        {
+            await ViewModel.SaveServiceAsync(service, isNew: true);
+        }
+    }
+
+    private async void OnEditServiceClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedService is not { } service || ViewModel.ActiveWorkspace is not { } workspace)
+        {
+            return;
+        }
+
+        var dialog = new ServiceEditorDialog(service.Definition, workspace.Root)
+        {
+            XamlRoot = XamlRoot
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary && dialog.Result is { } updated)
+        {
+            await ViewModel.SaveServiceAsync(updated, isNew: false);
+        }
+    }
+
+    private async void OnDeleteServiceClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedService is not { } service)
+        {
+            return;
+        }
+
+        var dialog = new ContentDialog
+        {
+            Title = "Remove service?",
+            Content = $"“{service.Name}” will be removed from this workspace. If it is running, it will be stopped first.",
+            PrimaryButtonText = "Remove",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            await ViewModel.DeleteServiceAsync(service);
+        }
+    }
+
+    private async void OnNewWorkspaceClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new WorkspaceEditorDialog
+        {
+            XamlRoot = XamlRoot
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            await ViewModel.CreateWorkspaceAsync(dialog.WorkspaceName, dialog.RootPath);
+        }
+    }
+
+    private async void OnEditWorkspaceClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.ActiveWorkspace is not { } workspace)
+        {
+            return;
+        }
+
+        var dialog = new WorkspaceEditorDialog(workspace.Definition)
+        {
+            XamlRoot = XamlRoot
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            await ViewModel.UpdateWorkspaceAsync(workspace, dialog.WorkspaceName, dialog.RootPath);
+        }
+    }
+
+    private async void OnDeleteWorkspaceClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.ActiveWorkspace is not { } workspace)
+        {
+            return;
+        }
+
+        var dialog = new ContentDialog
+        {
+            Title = "Remove workspace?",
+            Content = $"“{workspace.Name}” and its service list will be removed from the configuration. Its folders are left untouched.",
+            PrimaryButtonText = "Remove",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            await ViewModel.DeleteWorkspaceAsync(workspace);
+        }
+    }
+
+    private async void OnWorkspaceSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (WorkspaceCombo.SelectedItem is WorkspaceItemViewModel workspace)
+        {
+            await ViewModel.SwitchWorkspaceAsync(workspace);
+        }
+    }
+
     private void OnBackToServicesClick(object sender, RoutedEventArgs e) => ViewModel.CloseServiceDetail();
+
+    private async void OnDownloadLogsClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedService is not { } service)
+        {
+            return;
+        }
+
+        if (App.MainWindow is not { } mainWindow)
+        {
+            await ShowLogExportErrorAsync("The application window is unavailable.");
+            return;
+        }
+
+        var picker = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.Downloads,
+            SuggestedFileName = $"{LogFileWriter.Sanitize(service.Id)}-{DateTime.Now:yyyyMMdd-HHmmss}"
+        };
+        picker.FileTypeChoices.Add("Log file", new List<string> { ".log" });
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(mainWindow));
+
+        try
+        {
+            var file = await picker.PickSaveFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            await FileIO.WriteTextAsync(file, ViewModel.BuildSelectedServiceLogExport());
+            ViewModel.NotifyLogsExported(file.Path);
+        }
+        catch (Exception ex) when (
+            ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+        {
+            await ShowLogExportErrorAsync(ex.Message);
+        }
+    }
+
+    private async Task ShowLogExportErrorAsync(string message)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = "Could not download logs",
+            Content = message,
+            CloseButtonText = "Close",
+            XamlRoot = XamlRoot
+        };
+
+        await dialog.ShowAsync();
+    }
 
     private void OnFlyoutActionClick(object sender, RoutedEventArgs e) => RunSelectionFlyout.Hide();
 
@@ -79,8 +273,72 @@ public sealed partial class MainPage : Page
 
     private void OnLogListLoaded(object sender, RoutedEventArgs e)
     {
+        ApplyServicesWrap();
         EnsureLogScroll();
         ScrollLogToEnd();
+    }
+
+    private void OnServicesWrapChanged(DependencyObject sender, DependencyProperty dependencyProperty) =>
+        ApplyServicesWrap();
+
+    private void ApplyServicesWrap()
+    {
+        var wrap = ServicesWrapToggle.IsChecked == true;
+
+        // Wait for layout so the toggle's own visuals and the item containers have settled.
+        DispatcherQueue.TryEnqueue(
+            () =>
+            {
+                EnsureLogScroll();
+
+                // Stop offering horizontal scrolling, otherwise items keep measuring at infinity.
+                ScrollViewer.SetHorizontalScrollMode(LogList, wrap ? ScrollMode.Disabled : ScrollMode.Enabled);
+                ScrollViewer.SetHorizontalScrollBarVisibility(
+                    LogList,
+                    wrap ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto);
+
+                _logScroll ??= LogTextWrap.FindDescendant<ScrollViewer>(LogList);
+                if (_logScroll is not null)
+                {
+                    _logScroll.HorizontalScrollMode = wrap ? ScrollMode.Disabled : ScrollMode.Enabled;
+                    _logScroll.HorizontalScrollBarVisibility = wrap
+                        ? ScrollBarVisibility.Disabled
+                        : ScrollBarVisibility.Auto;
+                }
+
+                // For RichTextBlock, set TextWrapping on the block itself.
+                var maxWidth = LogTextWrap.ComputeMaxWidth(LogList);
+                foreach (var item in LogList.Items)
+                {
+                    if (LogList.ContainerFromItem(item) is ListViewItem container)
+                    {
+                        if (LogTextWrap.FindDescendant<RichTextBlock>(container) is { } rtb)
+                        {
+                            rtb.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
+                            rtb.MaxWidth = wrap ? maxWidth : double.PositiveInfinity;
+                        }
+                    }
+                }
+            });
+    }
+
+    private void OnLogContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue || args.ItemContainer is not ListViewItem container)
+        {
+            return;
+        }
+
+        // Recycled containers keep the wrapping they had; enforce the current state
+        // every time a row is (re)bound, before the next layout pass.
+        if (LogTextWrap.FindDescendant<RichTextBlock>(container) is { } rtb)
+        {
+            var wrap = ServicesWrapToggle.IsChecked == true;
+            rtb.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
+            rtb.MaxWidth = wrap
+                ? LogTextWrap.ComputeMaxWidth(LogList)
+                : double.PositiveInfinity;
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -100,6 +358,7 @@ public sealed partial class MainPage : Page
         DispatcherQueue.TryEnqueue(
             () =>
             {
+                ApplyServicesWrap();
                 EnsureLogScroll();
                 ScrollLogToEnd();
             });
