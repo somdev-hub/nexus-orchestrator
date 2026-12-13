@@ -33,7 +33,8 @@ bld/
 [Bb]in/
 [Oo]bj/
 [Ll]og/
-[Ll]ogs/
+# Runtime logs only at the repository root; Nexus.Orchestrator.Core/Logs is source code.
+/logs/
 
 # Visual Studio 2015/2017 cache/options directory
 .vs/
@@ -488,4 +489,3 @@ $RECYCLE.BIN/
 
 # documentation files
 docs
-logs

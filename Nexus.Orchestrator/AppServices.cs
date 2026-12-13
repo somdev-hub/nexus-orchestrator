@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
+using Nexus.Orchestrator.Core.Docker;
 using Nexus.Orchestrator.Core.Logging;
 using Nexus.Orchestrator.Core.Services;
 using Nexus.Orchestrator.ViewModels;
@@ -55,12 +56,20 @@ internal static class AppServices
 
         services.AddSingleton<ServiceColorAllocator>();
 
+        // One engine client for the whole app: the supervisor subscribes to its event stream and
+        // reuses the connection; it is never disposed by the supervisor.
+        services.AddSingleton<IDockerEngineClient>(serviceProvider =>
+            new DockerEngineClient(
+                client: null,
+                serviceProvider.GetRequiredService<ILogger<DockerEngineClient>>()));
+
         services.AddTransient(serviceProvider => new MainViewModel(
             DispatcherQueue.GetForCurrentThread()
             ?? throw new InvalidOperationException("The main view model must be created on the UI thread."),
             serviceProvider.GetRequiredService<ISettingsStore>(),
             serviceProvider.GetRequiredService<ServiceColorAllocator>(),
-            serviceProvider.GetRequiredService<ILogger<MainViewModel>>()));
+            serviceProvider.GetRequiredService<ILogger<MainViewModel>>(),
+            serviceProvider.GetRequiredService<IDockerEngineClient>()));
 
         return services.BuildServiceProvider();
     }

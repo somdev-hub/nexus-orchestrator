@@ -1,3 +1,4 @@
+using Nexus.Orchestrator.Core.Docker;
 using Nexus.Orchestrator.Core.Logs;
 using Nexus.Orchestrator.Core.Models;
 using Nexus.Orchestrator.Core.Telemetry.Adapters;
@@ -15,10 +16,14 @@ public sealed class RoutingTelemetryAdapter : ITelemetryAdapter
     private readonly ActuatorAdapter _actuator = new();
     private readonly ScrapeAdapter _scrape = new();
     private readonly DockerAdapter _docker = new();
+    private readonly ContainerStatsCache? _containerStats;
 
-    public RoutingTelemetryAdapter(Func<string, LogStatsSnapshot?>? logStats = null)
+    public RoutingTelemetryAdapter(
+        Func<string, LogStatsSnapshot?>? logStats = null,
+        ContainerStatsCache? containerStats = null)
     {
         _process = new ProcessTelemetryAdapter(logStats);
+        _containerStats = containerStats;
     }
 
     public TelemetryKind Kind => TelemetryKind.Auto;
@@ -32,6 +37,14 @@ public sealed class RoutingTelemetryAdapter : ITelemetryAdapter
 
         if (resolved.Kind == TelemetryKind.Docker)
         {
+            // The Engine API sample is pushed continuously by the container supervisor; only
+            // fall back to `docker stats --no-stream` when no live sample exists yet.
+            if (_containerStats is not null &&
+                _containerStats.TryGetFresh(definition.Id, DateTimeOffset.UtcNow, out var sample))
+            {
+                return DockerMetricMapper.Create(definition, sample, context);
+            }
+
             return await _docker
                 .CollectAsync(definition, context, cancellationToken)
                 .ConfigureAwait(false);

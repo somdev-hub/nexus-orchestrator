@@ -248,9 +248,14 @@ public sealed class ServiceItemViewModel : ObservableObject
             }
         }
 
-        if (snapshot is { IsHealthy: true } && !string.IsNullOrWhiteSpace(snapshot.HealthMessage))
+        // Healthy services show their health note (for example "pid 1234"); an unhealthy one
+        // shows why (for example "Docker engine unavailable — retrying…"), which is the only
+        // place the disconnected state becomes visible on the card.
+        if (snapshot is { } current &&
+            !string.IsNullOrWhiteSpace(current.HealthMessage) &&
+            (current.IsHealthy || current.Status is ServiceStatus.Unhealthy))
         {
-            parts.Add(snapshot.HealthMessage);
+            parts.Add(current.HealthMessage);
         }
 
         if (!string.IsNullOrWhiteSpace(snapshot?.LastError))

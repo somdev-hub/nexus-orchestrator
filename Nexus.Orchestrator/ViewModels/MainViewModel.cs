@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Nexus.Orchestrator.Core.Configuration;
+using Nexus.Orchestrator.Core.Docker;
 using Nexus.Orchestrator.Core.Logs;
 using Nexus.Orchestrator.Core.Models;
 using Nexus.Orchestrator.Core.Orchestration;
@@ -32,6 +33,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly ISettingsStore? _settings;
     private readonly ServiceColorAllocator? _colors;
     private readonly ILogger<MainViewModel>? _log;
+    private readonly IDockerEngineClient? _docker;
 
     private OrchestratorEngine? _engine;
     private OrchestratorConfig? _config;
@@ -58,12 +60,14 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         DispatcherQueue dispatcher,
         ISettingsStore? settings = null,
         ServiceColorAllocator? colors = null,
-        ILogger<MainViewModel>? log = null)
+        ILogger<MainViewModel>? log = null,
+        IDockerEngineClient? docker = null)
     {
         _dispatcher = dispatcher;
         _settings = settings;
         _colors = colors;
         _log = log;
+        _docker = docker;
 
         StartAllCommand = CreateAsyncCommand(
             () => RunAsync("Starting all services…", () => _engine!.StartAllAsync()),
@@ -592,7 +596,8 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             _engine = new OrchestratorEngine(
                 _config,
                 GetLogRoot(),
-                logBufferCapacity: _settings?.Current.LogBufferSize ?? LogStore.DefaultPerServiceCapacity);
+                logBufferCapacity: _settings?.Current.LogBufferSize ?? LogStore.DefaultPerServiceCapacity,
+                docker: _docker);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

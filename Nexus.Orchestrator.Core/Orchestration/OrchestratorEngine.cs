@@ -1,9 +1,13 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using Docker.DotNet;
+using Microsoft.Extensions.Logging;
+using Nexus.Orchestrator.Core.Docker;
 using Nexus.Orchestrator.Core.Health;
 using Nexus.Orchestrator.Core.Logs;
 using Nexus.Orchestrator.Core.Models;
 using Nexus.Orchestrator.Core.Processes;
+using Nexus.Orchestrator.Core.Services;
 using Nexus.Orchestrator.Core.Telemetry;
 
 namespace Nexus.Orchestrator.Core.Orchestration;
@@ -20,6 +24,8 @@ public sealed class OrchestratorEngine : IAsyncDisposable
     private readonly LogHub _logs;
     private readonly HealthProbe _healthProbe = new();
     private readonly TelemetryPoller _telemetry;
+    private readonly ContainerSupervisor? _containers;
+    private readonly ILogger<OrchestratorEngine>? _log;
     private readonly Dictionary<string, Runtime> _runtimes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ServiceDefinition> _definitions = new(StringComparer.OrdinalIgnoreCase);
 
@@ -33,7 +39,10 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         OrchestratorConfig config,
         string logRoot,
         TimeSpan? healthInterval = null,
-        int logBufferCapacity = LogStore.DefaultPerServiceCapacity)
+        int logBufferCapacity = LogStore.DefaultPerServiceCapacity,
+        IDockerEngineClient? docker = null,
+        IComposeService? compose = null,
+        ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentException.ThrowIfNullOrWhiteSpace(logRoot);
@@ -41,6 +50,7 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         _config = config;
         _healthInterval = healthInterval ?? TimeSpan.FromSeconds(4);
         _logs = new LogHub(logRoot, perServiceCapacity: logBufferCapacity);
+        _log = loggerFactory?.CreateLogger<OrchestratorEngine>();
 
         foreach (var definition in config.Services)
         {
@@ -52,7 +62,25 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         _processes.OutputReceived += OnProcessOutput;
         _processes.ProcessExited += OnProcessExited;
 
-        _telemetry = new TelemetryPoller(config.Services, new RoutingTelemetryAdapter(_logs.GetLogStats));
+        if (docker is not null)
+        {
+            var runner = new ProcessManagerRunner(_processes);
+            _containers = new ContainerSupervisor(
+                config.Services,
+                docker,
+                compose ?? new ComposeCliService(runner),
+                runner,
+                _logs,
+                loggerFactory?.CreateLogger<ContainerSupervisor>());
+
+            _containers.StateChanged += OnContainerStateChanged;
+            _containers.Error += OnContainerError;
+            _containers.Start();
+        }
+
+        _telemetry = new TelemetryPoller(
+            config.Services,
+            new RoutingTelemetryAdapter(_logs.GetLogStats, _containers?.Stats));
         _telemetry.Updated += OnTelemetryUpdated;
         _ = _telemetry.StartAsync();
 
@@ -92,11 +120,25 @@ public sealed class OrchestratorEngine : IAsyncDisposable
     public IReadOnlyList<ServiceSnapshot> GetSnapshots() =>
         _config.Services.Select(definition => Snapshot(_runtimes[definition.Id])).ToArray();
 
-    public IReadOnlyList<ServiceDefinition> GetStartOrder(IEnumerable<string> serviceIds)
+    public IReadOnlyList<ServiceDefinition> GetStartOrder(IEnumerable<string> serviceIds) =>
+        GetOrder(serviceIds, dependenciesOfRequestedOnly: false);
+
+    /// <summary>
+    /// Topological order of the given services, dependencies first.
+    /// When <paramref name="dependenciesOfRequestedOnly"/> is set, dependencies outside the
+    /// requested set are ignored instead of being pulled in.
+    /// </summary>
+    private IReadOnlyList<ServiceDefinition> GetOrder(
+        IEnumerable<string> serviceIds,
+        bool dependenciesOfRequestedOnly)
     {
         var order = new List<ServiceDefinition>();
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ids = serviceIds.ToList();
+        var requested = dependenciesOfRequestedOnly
+            ? new HashSet<string>(ids, StringComparer.OrdinalIgnoreCase)
+            : null;
 
         void Visit(ServiceDefinition definition)
         {
@@ -112,6 +154,11 @@ public sealed class OrchestratorEngine : IAsyncDisposable
 
             foreach (var dependencyId in definition.DependsOn)
             {
+                if (requested is not null && !requested.Contains(dependencyId))
+                {
+                    continue;
+                }
+
                 if (_definitions.TryGetValue(dependencyId, out var dependency))
                 {
                     Visit(dependency);
@@ -123,7 +170,7 @@ public sealed class OrchestratorEngine : IAsyncDisposable
             order.Add(definition);
         }
 
-        foreach (var id in serviceIds)
+        foreach (var id in ids)
         {
             if (_definitions.TryGetValue(id, out var definition))
             {
@@ -235,6 +282,30 @@ public sealed class OrchestratorEngine : IAsyncDisposable
             runtime.DesiredRunning = false;
             CancelScheduledRestart(runtime);
 
+            if (definition.Kind == ServiceKind.Docker && _containers is not null)
+            {
+                SetStatus(runtime, ServiceStatus.Stopping);
+
+                try
+                {
+                    var containerState = await _containers
+                        .StopServiceAsync(serviceId, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    ApplyContainerState(runtime, containerState);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (IsContainerFailure(ex))
+                {
+                    SetStatus(runtime, ServiceStatus.Failed, $"stop failed: {ex.Message}");
+                }
+
+                return;
+            }
+
             if (definition.Kind == ServiceKind.Docker && definition.StopCommand is not null)
             {
                 SetStatus(runtime, ServiceStatus.Stopping);
@@ -314,6 +385,53 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         string serviceId,
         CancellationToken cancellationToken = default)
     {
+        var runtime = GetRuntime(serviceId);
+
+        if (runtime.Definition.Kind == ServiceKind.Docker && _containers is not null)
+        {
+            await runtime.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                runtime.DesiredRunning = true;
+                CancelScheduledRestart(runtime);
+
+                lock (runtime.Sync)
+                {
+                    runtime.LastError = null;
+                }
+
+                SetStatus(runtime, ServiceStatus.Starting, "Restarting container…");
+
+                try
+                {
+                    var containerState = await _containers
+                        .RestartServiceAsync(serviceId, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    ApplyContainerState(runtime, containerState);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (IsContainerFailure(ex))
+                {
+                    lock (runtime.Sync)
+                    {
+                        runtime.DesiredRunning = false;
+                    }
+
+                    SetStatus(runtime, ServiceStatus.Failed, ex.Message);
+                }
+
+                return Snapshot(runtime);
+            }
+            finally
+            {
+                runtime.Gate.Release();
+            }
+        }
+
         await StopAsync(serviceId, cancellationToken).ConfigureAwait(false);
         return await StartAsync(serviceId, cancellationToken).ConfigureAwait(false);
     }
@@ -333,11 +451,27 @@ public sealed class OrchestratorEngine : IAsyncDisposable
     }
 
     /// <summary>Stops the given services, dependents before their dependencies.</summary>
-    public async Task StopManyAsync(
+    public Task StopManyAsync(
         IEnumerable<string> serviceIds,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        StopOrderedAsync(serviceIds, dependenciesOfRequestedOnly: false, cancellationToken);
+
+    /// <summary>
+    /// Stops exactly the given services, in reverse dependency order among themselves, without
+    /// also stopping their dependencies. Shutdown uses this: local processes must die with the
+    /// app, but a container they depend on (iam depends on keycloak) must keep running.
+    /// </summary>
+    public Task StopSelectedAsync(
+        IEnumerable<string> serviceIds,
+        CancellationToken cancellationToken = default) =>
+        StopOrderedAsync(serviceIds, dependenciesOfRequestedOnly: true, cancellationToken);
+
+    private async Task StopOrderedAsync(
+        IEnumerable<string> serviceIds,
+        bool dependenciesOfRequestedOnly,
+        CancellationToken cancellationToken)
     {
-        foreach (var definition in GetStartOrder(serviceIds).Reverse())
+        foreach (var definition in GetOrder(serviceIds, dependenciesOfRequestedOnly).Reverse())
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -387,6 +521,13 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         {
             SetStatus(runtime, ServiceStatus.Failed, $"Service kind '{definition.Kind}' is not runnable.");
             return Snapshot(runtime);
+        }
+
+        // Container services are driven by the Docker supervisor: it owns compose, adoption of
+        // containers that are already running, health, log and stats streams.
+        if (definition.Kind == ServiceKind.Docker && _containers is not null)
+        {
+            return await StartContainerAsync(runtime, isRestart, cancellationToken).ConfigureAwait(false);
         }
 
         if (_processes.IsRunning(definition.Id))
@@ -458,6 +599,56 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         }
 
         _ = Task.Run(() => WaitForReadyAsync(runtime), CancellationToken.None);
+        return Snapshot(runtime);
+    }
+
+    private async Task<ServiceSnapshot> StartContainerAsync(
+        Runtime runtime,
+        bool isRestart,
+        CancellationToken cancellationToken)
+    {
+        var definition = runtime.Definition;
+
+        CancelScheduledRestart(runtime);
+
+        if (!isRestart)
+        {
+            lock (runtime.Sync)
+            {
+                runtime.RestartAttempts = 0;
+            }
+        }
+
+        lock (runtime.Sync)
+        {
+            runtime.DesiredRunning = true;
+            runtime.LastError = null;
+        }
+
+        SetStatus(runtime, ServiceStatus.Starting, "Starting container…");
+
+        try
+        {
+            var state = await _containers!
+                .StartServiceAsync(definition.Id, cancellationToken)
+                .ConfigureAwait(false);
+
+            ApplyContainerState(runtime, state);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (IsContainerFailure(ex))
+        {
+            lock (runtime.Sync)
+            {
+                runtime.DesiredRunning = false;
+            }
+
+            SetStatus(runtime, ServiceStatus.Failed, ex.Message);
+        }
+
         return Snapshot(runtime);
     }
 
@@ -643,7 +834,23 @@ public sealed class OrchestratorEngine : IAsyncDisposable
 
         try
         {
-            if (definition.Ports.Count > 0)
+            if (definition.Kind == ServiceKind.Docker && _containers is not null)
+            {
+                // Container health comes from `docker inspect`; a Docker healthcheck, when the
+                // compose file defines one, is authoritative. Port probing stays as a fallback
+                // for images that ship without a healthcheck.
+                var containerState = _containers.GetState(definition.Id);
+
+                if (containerState.Healthy is not null)
+                {
+                    return;
+                }
+            }
+
+            // Docker services are excluded: their published port belongs to the engine's proxy,
+            // not to a process this app can adopt or stop, and their state comes from the
+            // container supervisor.
+            if (definition.Kind != ServiceKind.Docker && definition.Ports.Count > 0)
             {
                 var portOwner = PortInspector.GetListeningProcessId(definition.Ports[0]);
                 lock (runtime.Sync)
@@ -874,6 +1081,126 @@ public sealed class OrchestratorEngine : IAsyncDisposable
             },
             CancellationToken.None);
     }
+
+    private void OnContainerStateChanged(object? sender, ContainerServiceState state)
+    {
+        if (!_runtimes.TryGetValue(state.ServiceId, out var runtime) ||
+            runtime.Definition.Kind != ServiceKind.Docker)
+        {
+            return;
+        }
+
+        ApplyContainerState(runtime, state);
+    }
+
+    private void OnContainerError(object? sender, EngineErrorEventArgs e) =>
+        RaiseError(e.ServiceId, e.Message);
+
+    /// <summary>
+    /// Folds container state into the engine runtime. The UI keeps consuming
+    /// <see cref="ServiceSnapshot"/>, so container and process services look identical.
+    /// </summary>
+    private void ApplyContainerState(Runtime runtime, ContainerServiceState state)
+    {
+        switch (state.Phase)
+        {
+            case ContainerPhase.Unknown:
+                return;
+
+            case ContainerPhase.Running:
+                {
+                    var healthy = state.Healthy != false;
+
+                    lock (runtime.Sync)
+                    {
+                        runtime.IsHealthy = healthy;
+                        runtime.HealthMessage = state.Describe() ?? (healthy ? "running" : "unhealthy");
+                        runtime.StartedAt = state.StartedAt ?? runtime.StartedAt;
+                        runtime.RunningSince ??= state.StartedAt ?? DateTimeOffset.UtcNow;
+
+                        // The container is up again: an exit code from a previous run is history,
+                        // not the current problem.
+                        runtime.LastError = null;
+
+                        if (healthy)
+                        {
+                            runtime.ConsecutiveHealthFailures = 0;
+                        }
+                    }
+
+                    SetStatus(runtime, healthy ? ServiceStatus.Running : ServiceStatus.Unhealthy);
+                    return;
+                }
+
+            case ContainerPhase.Starting:
+                lock (runtime.Sync)
+                {
+                    runtime.IsHealthy = state.Healthy == true;
+                    runtime.HealthMessage = state.Describe() ?? "starting";
+                    runtime.LastError = null;
+                }
+
+                SetStatus(runtime, ServiceStatus.Starting);
+                return;
+
+            case ContainerPhase.Stopping:
+                lock (runtime.Sync)
+                {
+                    runtime.IsHealthy = false;
+                    runtime.HealthMessage = "stopping";
+                }
+
+                SetStatus(runtime, ServiceStatus.Stopping);
+                return;
+
+            case ContainerPhase.Stopped:
+            case ContainerPhase.NotCreated:
+                lock (runtime.Sync)
+                {
+                    runtime.IsHealthy = false;
+                    runtime.HealthMessage = state.Describe();
+                    runtime.StartedAt = null;
+                }
+
+                SetStatus(runtime, ServiceStatus.Stopped);
+                return;
+
+            case ContainerPhase.Exited:
+                lock (runtime.Sync)
+                {
+                    runtime.IsHealthy = false;
+                    runtime.HealthMessage = state.Describe();
+                    runtime.DesiredRunning = false;
+                }
+
+                SetStatus(
+                    runtime,
+                    ServiceStatus.Failed,
+                    state.LastError ??
+                    (state.ExitCode is int exitCode ? $"Container exited with code {exitCode}." : "Container exited."));
+                return;
+
+            case ContainerPhase.Disconnected:
+                // The engine cannot be reached: keep the service visible but mark it as needing
+                // attention instead of pretending it stopped. Recovery arrives as a Running state.
+                // A container error from before the outage (for example "exited with code 137"
+                // because Docker itself went down) is stale here; the connectivity message is the
+                // real explanation.
+                lock (runtime.Sync)
+                {
+                    runtime.IsHealthy = false;
+                    runtime.HealthMessage = state.Describe() ?? "Docker engine unavailable";
+                    runtime.LastError = null;
+                }
+
+                SetStatus(runtime, ServiceStatus.Unhealthy, state.LastError);
+                return;
+        }
+    }
+
+    private static bool IsContainerFailure(Exception exception) =>
+        exception is InvalidOperationException or DockerApiException or HttpRequestException
+            or IOException or TimeoutException or System.Net.Sockets.SocketException;
 
     private void ApplyHealth(Runtime runtime, HealthProbeResult probe)
     {
@@ -1108,9 +1435,18 @@ public sealed class OrchestratorEngine : IAsyncDisposable
             CancelScheduledRestart(runtime);
         }
 
+        // Local processes die with the app (job objects). Containers do not: they keep running
+        // and are reattached on the next launch. StopSelectedAsync avoids pulling in the
+        // dependencies of those processes: every local service depends on iam, and iam depends
+        // on the keycloak container, which must survive the shutdown.
         try
         {
-            await StopAllAsync(CancellationToken.None).ConfigureAwait(false);
+            await StopSelectedAsync(
+                    _config.Services
+                        .Where(service => service.IsRunnable && service.Kind != ServiceKind.Docker)
+                        .Select(service => service.Id),
+                    CancellationToken.None)
+                .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
         {
@@ -1130,6 +1466,21 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         }
 
         _healthProbe.Dispose();
+
+        if (_containers is not null)
+        {
+            _containers.StateChanged -= OnContainerStateChanged;
+            _containers.Error -= OnContainerError;
+
+            try
+            {
+                await _containers.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+            {
+                // Shutting down anyway.
+            }
+        }
 
         _telemetry.Updated -= OnTelemetryUpdated;
 

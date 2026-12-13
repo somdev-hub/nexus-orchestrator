@@ -58,6 +58,9 @@ public interface IDockerEngineClient : IAsyncDisposable
     /// <summary>Raised when a container starts, stops, dies or changes health.</summary>
     event EventHandler<DockerEngineEvent>? ContainerChanged;
 
+    /// <summary>Starts the background events stream. Safe to call more than once.</summary>
+    void StartEvents();
+
     Task<IReadOnlyList<DockerContainerState>> ListContainersAsync(
         string? composeProject = null,
         CancellationToken cancellationToken = default);
