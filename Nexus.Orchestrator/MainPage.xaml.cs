@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -23,7 +24,7 @@ public sealed partial class MainPage : Page
 
     public MainPage()
     {
-        ViewModel = new MainViewModel(DispatcherQueue);
+        ViewModel = App.Services.GetRequiredService<MainViewModel>();
 
         InitializeComponent();
 

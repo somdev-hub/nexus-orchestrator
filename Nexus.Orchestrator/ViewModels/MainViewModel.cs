@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Linq;
 using System.Windows.Input;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Nexus.Orchestrator.Core.Configuration;
@@ -11,6 +12,7 @@ using Nexus.Orchestrator.Core.Logs;
 using Nexus.Orchestrator.Core.Models;
 using Nexus.Orchestrator.Core.Orchestration;
 using Nexus.Orchestrator.Core.Processes;
+using Nexus.Orchestrator.Core.Services;
 using Nexus.Orchestrator.Core.Telemetry;
 using Nexus.Orchestrator.Mvvm;
 
@@ -27,6 +29,9 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly List<Action> _commandRaisers = new();
     private readonly Dictionary<string, ConsolePaneViewModel> _consolesById =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly ISettingsStore? _settings;
+    private readonly ServiceColorAllocator? _colors;
+    private readonly ILogger<MainViewModel>? _log;
 
     private OrchestratorEngine? _engine;
     private OrchestratorConfig? _config;
@@ -49,9 +54,16 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     private bool _bulkSelection;
     private readonly TelemetryHistoryStore _telemetryHistoryStore = new();
 
-    public MainViewModel(DispatcherQueue dispatcher)
+    public MainViewModel(
+        DispatcherQueue dispatcher,
+        ISettingsStore? settings = null,
+        ServiceColorAllocator? colors = null,
+        ILogger<MainViewModel>? log = null)
     {
         _dispatcher = dispatcher;
+        _settings = settings;
+        _colors = colors;
+        _log = log;
 
         StartAllCommand = CreateAsyncCommand(
             () => RunAsync("Starting all services…", () => _engine!.StartAllAsync()),
@@ -263,6 +275,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         {
             if (SetProperty(ref _selectedProfile, value))
             {
+                PersistLastProfile(value);
                 UpdateCommands();
             }
         }
@@ -329,6 +342,23 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>Detail line for the selected service, kept in sync with engine updates.</summary>
     public string SelectedDetail => SelectedService?.Detail ?? string.Empty;
+
+    /// <summary>
+    /// Identity palette slot (0..5) for a service. Stable across runs: allocated by
+    /// <see cref="ServiceColorAllocator"/> and persisted in settings.
+    /// </summary>
+    public int GetColorSlot(string serviceId) => _colors?.GetSlot(serviceId) ?? 0;
+
+    private void PersistLastProfile(string? profile)
+    {
+        if (_settings is null)
+        {
+            return;
+        }
+
+        _settings.Current.LastProfile = profile;
+        _settings.Save();
+    }
 
     /// <summary>Formats the retained log history for the selected service as a downloadable log file.</summary>
     public string BuildSelectedServiceLogExport()
@@ -440,6 +470,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         _disposed = true;
+        _settings?.Save();
         await DisposeEngineAsync();
     }
 
@@ -549,11 +580,19 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             Profiles.Add(profile);
         }
 
-        SelectedProfile = Profiles.FirstOrDefault();
+        SelectedProfile = Profiles.FirstOrDefault(profile =>
+                              string.Equals(profile, _settings?.Current.LastProfile, StringComparison.OrdinalIgnoreCase))
+                          ?? Profiles.FirstOrDefault();
+
+        // Assign stable identity colors once per catalog; persisted and reused across runs.
+        _colors?.EnsureSlots(Services.Select(service => service.Id));
 
         try
         {
-            _engine = new OrchestratorEngine(_config, GetLogRoot());
+            _engine = new OrchestratorEngine(
+                _config,
+                GetLogRoot(),
+                logBufferCapacity: _settings?.Current.LogBufferSize ?? LogStore.DefaultPerServiceCapacity);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -979,6 +1018,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         }
         catch (Exception ex)
         {
+            _log?.LogError(ex, "Command failed: {Message}", message);
             StatusMessage = ex.Message;
         }
         finally
@@ -1073,7 +1113,10 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     private void OnEngineError(object? sender, EngineErrorEventArgs e)
-    {        _dispatcher.TryEnqueue(
+    {
+        _log?.LogWarning("Engine error: {Message}", e.Message);
+
+        _dispatcher.TryEnqueue(
             () =>
             {
                 if (!_disposed)

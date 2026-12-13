@@ -29,14 +29,18 @@ public sealed class OrchestratorEngine : IAsyncDisposable
 
     private int _disposed;
 
-    public OrchestratorEngine(OrchestratorConfig config, string logRoot, TimeSpan? healthInterval = null)
+    public OrchestratorEngine(
+        OrchestratorConfig config,
+        string logRoot,
+        TimeSpan? healthInterval = null,
+        int logBufferCapacity = LogStore.DefaultPerServiceCapacity)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentException.ThrowIfNullOrWhiteSpace(logRoot);
 
         _config = config;
         _healthInterval = healthInterval ?? TimeSpan.FromSeconds(4);
-        _logs = new LogHub(logRoot);
+        _logs = new LogHub(logRoot, perServiceCapacity: logBufferCapacity);
 
         foreach (var definition in config.Services)
         {

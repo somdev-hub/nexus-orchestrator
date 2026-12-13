@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+    Service identity palette (redesign section 5).
+
+    Six hues that deliberately exclude success/warning/critical green/amber/red so color never
+    carries state. Each slot has a foreground (text/dot) and an ~12% tint (tag/pane background).
+    Foregrounds are chosen to keep at least 4.5:1 contrast on the card backgrounds of their
+    theme. HighContrast drops the tint and falls back to the system window text color, so the
+    service name is the only identity carrier.
+-->
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ResourceDictionary.ThemeDictionaries>
+
+        <!--  Default = dark  -->
+        <ResourceDictionary x:Key="Default">
+            <SolidColorBrush x:Key="ServiceColor0Brush" Color="#6CB8F6" />
+            <SolidColorBrush x:Key="ServiceColor1Brush" Color="#C3A2E8" />
+            <SolidColorBrush x:Key="ServiceColor2Brush" Color="#5FD3C0" />
+            <SolidColorBrush x:Key="ServiceColor3Brush" Color="#F0A06A" />
+            <SolidColorBrush x:Key="ServiceColor4Brush" Color="#F08AD8" />
+            <SolidColorBrush x:Key="ServiceColor5Brush" Color="#C9D86A" />
+
+            <SolidColorBrush x:Key="ServiceColor0TintBrush" Color="#1F6CB8F6" />
+            <SolidColorBrush x:Key="ServiceColor1TintBrush" Color="#1FC3A2E8" />
+            <SolidColorBrush x:Key="ServiceColor2TintBrush" Color="#1F5FD3C0" />
+            <SolidColorBrush x:Key="ServiceColor3TintBrush" Color="#1FF0A06A" />
+            <SolidColorBrush x:Key="ServiceColor4TintBrush" Color="#1FF08AD8" />
+            <SolidColorBrush x:Key="ServiceColor5TintBrush" Color="#1FC9D86A" />
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="ServiceColor0Brush" Color="#0F6CBD" />
+            <SolidColorBrush x:Key="ServiceColor1Brush" Color="#7A4FA3" />
+            <SolidColorBrush x:Key="ServiceColor2Brush" Color="#036B6F" />
+            <SolidColorBrush x:Key="ServiceColor3Brush" Color="#A64A00" />
+            <SolidColorBrush x:Key="ServiceColor4Brush" Color="#A32C96" />
+            <SolidColorBrush x:Key="ServiceColor5Brush" Color="#5A6A12" />
+
+            <SolidColorBrush x:Key="ServiceColor0TintBrush" Color="#1F0F6CBD" />
+            <SolidColorBrush x:Key="ServiceColor1TintBrush" Color="#1F7A4FA3" />
+            <SolidColorBrush x:Key="ServiceColor2TintBrush" Color="#1F036B6F" />
+            <SolidColorBrush x:Key="ServiceColor3TintBrush" Color="#1FA64A00" />
+            <SolidColorBrush x:Key="ServiceColor4TintBrush" Color="#1FA32C96" />
+            <SolidColorBrush x:Key="ServiceColor5TintBrush" Color="#1F5A6A12" />
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="ServiceColor0Brush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ServiceColor1Brush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ServiceColor2Brush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ServiceColor3Brush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ServiceColor4Brush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ServiceColor5Brush" Color="{ThemeResource SystemColorWindowTextColor}" />
+
+            <SolidColorBrush x:Key="ServiceColor0TintBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="ServiceColor1TintBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="ServiceColor2TintBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="ServiceColor3TintBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="ServiceColor4TintBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="ServiceColor5TintBrush" Color="Transparent" />
+        </ResourceDictionary>
+
+    </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>
