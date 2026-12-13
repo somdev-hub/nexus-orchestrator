@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Nexus.Orchestrator.Core.Logs;
+using Nexus.Orchestrator.Core.Processes;
 using Nexus.Orchestrator.ViewModels;
 using Nexus.Orchestrator.Views;
 using Windows.ApplicationModel.DataTransfer;
@@ -230,6 +231,138 @@ public sealed partial class MainPage : Page
     }
 
     private void OnBackToServicesClick(object sender, RoutedEventArgs e) => ViewModel.CloseServiceDetail();
+
+    private async void OnStopServiceClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedService is not { } service)
+        {
+            return;
+        }
+
+        if (service.IsAdoptedExternal &&
+            !await ConfirmAdoptedProcessAsync(service, "Stop"))
+        {
+            return;
+        }
+
+        ViewModel.StopCommand.Execute(null);
+    }
+
+    private async void OnRestartServiceClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedService is not { } service)
+        {
+            return;
+        }
+
+        if (service.IsAdoptedExternal &&
+            !await ConfirmAdoptedProcessAsync(service, "Restart"))
+        {
+            return;
+        }
+
+        ViewModel.RestartCommand.Execute(null);
+    }
+
+    private async Task<bool> ConfirmAdoptedProcessAsync(ServiceItemViewModel service, string action)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = $"{action} external process?",
+            Content = service.AdoptedActionMessage,
+            PrimaryButtonText = action,
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+
+    private async void OnStopAllClick(object sender, RoutedEventArgs e)
+    {
+        var adopted = ViewModel.Services.Where(service => service.IsAdoptedExternal && service.CanStop);
+
+        if (!await ConfirmAdoptedServicesAsync(adopted, "Stop all"))
+        {
+            return;
+        }
+
+        ViewModel.StopAllCommand.Execute(null);
+    }
+
+    private async void OnRestartAllClick(object sender, RoutedEventArgs e)
+    {
+        var adopted = ViewModel.Services.Where(service => service.IsAdoptedExternal && service.CanStop);
+
+        if (!await ConfirmAdoptedServicesAsync(adopted, "Restart all"))
+        {
+            return;
+        }
+
+        ViewModel.RestartAllCommand.Execute(null);
+    }
+
+    private async void OnStopSelectedClick(object sender, RoutedEventArgs e)
+    {
+        var adopted = ViewModel.SelectionOptions
+            .Where(option => option.IsSelected && option.Service.IsAdoptedExternal && option.Service.CanStop)
+            .Select(option => option.Service);
+
+        if (!await ConfirmAdoptedServicesAsync(adopted, "Stop selected"))
+        {
+            return;
+        }
+
+        RunSelectionFlyout.Hide();
+        ViewModel.StopSelectedCommand.Execute(null);
+    }
+
+    private async void OnRestartSelectedClick(object sender, RoutedEventArgs e)
+    {
+        var adopted = ViewModel.SelectionOptions
+            .Where(option => option.IsSelected && option.Service.IsAdoptedExternal && option.Service.CanStop)
+            .Select(option => option.Service);
+
+        if (!await ConfirmAdoptedServicesAsync(adopted, "Restart selected"))
+        {
+            return;
+        }
+
+        RunSelectionFlyout.Hide();
+        ViewModel.RestartSelectedCommand.Execute(null);
+    }
+
+    private async Task<bool> ConfirmAdoptedServicesAsync(
+        IEnumerable<ServiceItemViewModel> adopted,
+        string action)
+    {
+        var services = adopted.ToList();
+        if (services.Count == 0)
+        {
+            return true;
+        }
+
+        var details = services
+            .Select(service =>
+                service.ProcessId is int pid
+                    ? $"• {service.Name} — PID {pid} ({ProcessInfo.GetDisplayName(pid)})"
+                    : $"• {service.Name}")
+            .ToList();
+
+        var dialog = new ContentDialog
+        {
+            Title = $"{action} external processes?",
+            Content = "These services are running outside the orchestrator. This action will terminate their processes:\n" +
+                      string.Join("\n", details),
+            PrimaryButtonText = action,
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
 
     private async void OnCopyLogsClick(object sender, RoutedEventArgs e)
     {

@@ -38,7 +38,7 @@ public sealed class HealthProbeTests
     [Fact]
     public async Task Tcp_probe_fails_when_nothing_listens()
     {
-        var port = GetFreePort();
+        var port = await GetFreePortAsync();
         using var probe = new HealthProbe();
 
         var result = await probe.CheckAsync(new HealthDefinition
@@ -108,6 +108,41 @@ public sealed class HealthProbeTests
     }
 
     [Fact]
+    public async Task Http_probe_accepts_a_configured_status_range_and_still_rejects_5xx()
+    {
+        var (redirectPort, redirectServer) = StartHttpServer(307, string.Empty, connections: 1);
+        var (errorPort, errorServer) = StartHttpServer(503, "down");
+
+        using var probe = new HealthProbe();
+
+        var accepted = await probe.CheckAsync(new HealthDefinition
+        {
+            Type = HealthCheckType.Http,
+            Url = $"http://127.0.0.1:{redirectPort}/",
+            ExpectStatus = 200,
+            AcceptedStatuses = new[] { "300-399" },
+            TimeoutSeconds = 5
+        });
+
+        Assert.True(accepted.IsHealthy, accepted.Message);
+
+        var serverError = await probe.CheckAsync(new HealthDefinition
+        {
+            Type = HealthCheckType.Http,
+            Url = $"http://127.0.0.1:{errorPort}/",
+            ExpectStatus = 503,
+            AcceptedStatuses = new[] { "500-599" },
+            TimeoutSeconds = 5
+        });
+
+        Assert.False(serverError.IsHealthy);
+        Assert.Contains("5xx", serverError.Message, StringComparison.Ordinal);
+
+        await redirectServer;
+        await errorServer;
+    }
+
+    [Fact]
     public async Task Probe_without_configuration_is_healthy()
     {
         using var probe = new HealthProbe();
@@ -116,13 +151,28 @@ public sealed class HealthProbeTests
         Assert.True(result.IsHealthy);
     }
 
-    private static int GetFreePort()
+    private static async Task<int> GetFreePortAsync()
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+
+            using var client = new TcpClient();
+            try
+            {
+                await client.ConnectAsync(IPAddress.Loopback, port).WaitAsync(TimeSpan.FromMilliseconds(250));
+            }
+            catch (Exception ex) when (ex is SocketException or TimeoutException or OperationCanceledException)
+            {
+                // The OS could reuse the released port, so only claim it after a real connect fails.
+                return port;
+            }
+        }
+
+        throw new InvalidOperationException("Could not reserve a port that is closed.");
     }
 
     private static (int Port, Task Server) StartHttpServer(int status, string body, int connections = 1)
@@ -142,7 +192,7 @@ public sealed class HealthProbeTests
                     using var stream = client.GetStream();
 
                     var buffer = new byte[8192];
-                    var read = await stream.ReadAsync(buffer);
+                    var read = await stream.ReadAtLeastAsync(buffer, minimumBytes: 1);
                     if (read == 0)
                     {
                         continue;

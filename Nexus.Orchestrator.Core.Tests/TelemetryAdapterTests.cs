@@ -286,7 +286,7 @@ public sealed class TelemetryAdapterTests
                         using var stream = client.GetStream();
 
                         var buffer = new byte[8192];
-                        await stream.ReadAsync(buffer);
+                        await stream.ReadAtLeastAsync(buffer, minimumBytes: 1);
 
                         var body = Encoding.UTF8.GetBytes(response.Body);
                         var head =

@@ -526,6 +526,23 @@ public static class ConfigLoader
                         $"health.expectStatus {health.ExpectStatus} is not a valid HTTP status.", service.Id));
                 }
 
+                var patterns = health.AcceptedStatuses;
+                if (patterns is not null)
+                {
+                    foreach (var entry in patterns.Where(entry => !string.IsNullOrWhiteSpace(entry)))
+                    {
+                        foreach (var pattern in entry.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        {
+                            if (!HealthDefinition.TryParseStatusPattern(pattern, out _, out _))
+                            {
+                                issues.Add(ValidationIssue.Error(
+                                    $"health.acceptedStatuses entry '{pattern}' is invalid. Use a status such as 307 or an inclusive range such as 200-399.",
+                                    service.Id));
+                            }
+                        }
+                    }
+                }
+
                 break;
 
             case HealthCheckType.Tcp:

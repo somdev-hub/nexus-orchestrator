@@ -19,6 +19,12 @@ public sealed class TelemetryContext
 
     public int? ProcessId { get; set; }
 
+    /// <summary>
+    /// PID of the process listening on the first configured port, when known. For local services
+    /// started through Maven/npm this is the server process rather than the launcher.
+    /// </summary>
+    public int? ServerProcessId { get; set; }
+
     /// <summary>Cached process handle; refreshed each cycle instead of re-opened.</summary>
     public Process? Process { get; set; }
 
@@ -29,6 +35,13 @@ public sealed class TelemetryContext
     public TimeSpan? LastCpuTotal { get; set; }
 
     public DateTimeOffset? LastCpuAt { get; set; }
+
+    /// <summary>
+    /// Per-PID CPU totals from the previous sample. CPU for the process tree is computed as the
+    /// sum of each PID's own processor-time delta, never as a difference of tree totals: processes
+    /// that start or exit during an interval then cannot produce negative or misleading CPU.
+    /// </summary>
+    public Dictionary<int, ProcessCpuSample> ProcessCpuSamples { get; } = new();
 
     public DateTimeOffset LastExpensiveSampleAt { get; set; }
 
@@ -62,6 +75,8 @@ public sealed class TelemetryContext
     {
         DisposeProcess();
         ProcessId = null;
+        ServerProcessId = null;
+        ProcessCpuSamples.Clear();
         RunningSince = null;
         Health = HealthState.Unknown;
         LastCpuTotal = null;

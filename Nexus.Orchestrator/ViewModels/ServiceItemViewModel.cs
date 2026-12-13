@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml.Media;
 using Nexus.Orchestrator.Core.Models;
 using Nexus.Orchestrator.Core.Orchestration;
+using Nexus.Orchestrator.Core.Processes;
 using Nexus.Orchestrator.Core.Telemetry;
 using Nexus.Orchestrator.Mvvm;
 using Windows.UI;
@@ -20,6 +21,10 @@ public sealed class ServiceItemViewModel : ObservableObject
     private string _healthText = string.Empty;
     private string _telemetryText = string.Empty;
     private int? _processId;
+    private int? _portOwnerProcessId;
+    private int? _processTreeCount;
+    private string? _waitingOnServiceId;
+    private bool _isExternallyManaged;
 
     public ServiceItemViewModel(ServiceDefinition definition)
     {
@@ -61,6 +66,10 @@ public sealed class ServiceItemViewModel : ObservableObject
         ServiceStatus.Starting => "Starting",
         ServiceStatus.Stopping => "Stopping",
         ServiceStatus.Unhealthy => "Unhealthy",
+        ServiceStatus.WaitingOnDependency =>
+            string.IsNullOrWhiteSpace(_waitingOnServiceId)
+                ? "Waiting on dependency"
+                : $"Waiting on {_waitingOnServiceId}",
         ServiceStatus.Failed => "Failed",
         _ => "Stopped"
     };
@@ -68,7 +77,7 @@ public sealed class ServiceItemViewModel : ObservableObject
     public Brush StatusBrush => _status switch
     {
         ServiceStatus.Running => RunningBrush,
-        ServiceStatus.Starting or ServiceStatus.Stopping => StartingBrush,
+        ServiceStatus.Starting or ServiceStatus.Stopping or ServiceStatus.WaitingOnDependency => StartingBrush,
         ServiceStatus.Unhealthy => UnhealthyBrush,
         ServiceStatus.Failed => FailedBrush,
         _ => StoppedBrush
@@ -85,6 +94,18 @@ public sealed class ServiceItemViewModel : ObservableObject
     public bool HasTelemetry => _telemetryText.Length > 0;
 
     public int? ProcessId => _processId;
+
+    /// <summary>True when the current process was started outside the orchestrator.</summary>
+    public bool IsAdoptedExternal => _isExternallyManaged;
+
+    /// <summary>
+    /// Confirmation text for Stop/Restart on an adopted external process. Names the PID and
+    /// process name, because stopping an external process can affect unrelated user work.
+    /// </summary>
+    public string AdoptedActionMessage =>
+        _isExternallyManaged && _processId is int adoptedPid
+            ? $"This service is running as an external process: PID {adoptedPid} ({ProcessInfo.GetDisplayName(adoptedPid)}). Stopping it will terminate that process. Continue?"
+            : string.Empty;
 
     public bool CanStart =>
         IsRunnable && _status is ServiceStatus.Stopped or ServiceStatus.Failed;
@@ -121,6 +142,10 @@ public sealed class ServiceItemViewModel : ObservableObject
 
         _status = snapshot.Status;
         _processId = snapshot.ProcessId;
+        _portOwnerProcessId = snapshot.PortOwnerProcessId;
+        _processTreeCount = snapshot.ProcessTreeCount;
+        _waitingOnServiceId = snapshot.WaitingOnServiceId;
+        _isExternallyManaged = snapshot.IsExternallyManaged;
         _detail = BuildDetail(snapshot);
         _healthText = snapshot.HealthMessage ?? string.Empty;
 
@@ -227,25 +252,37 @@ public sealed class ServiceItemViewModel : ObservableObject
     {
         var parts = new List<string>();
 
-        if (snapshot?.ProcessId is int pid)
+        if (snapshot is { IsExternallyManaged: true, ProcessId: int externalPid })
         {
-            parts.Add($"PID {pid}");
+            parts.Add($"external PID {externalPid}");
+        }
+        else if (snapshot?.ProcessId is int pid)
+        {
+            parts.Add($"launcher PID {pid}");
 
-            if (snapshot.ProcessTreeCount is > 1)
+            if (snapshot.PortOwnerProcessId is int serverPid && serverPid != pid)
             {
-                parts.Add($"{snapshot.ProcessTreeCount} procs");
+                parts.Add($"server PID {serverPid}");
             }
+            else
+            {
+                parts.Add($"server PID {pid}");
+            }
+        }
+
+        if (snapshot?.ProcessTreeCount is > 1)
+        {
+            parts.Add($"{snapshot.ProcessTreeCount} procs");
+        }
+
+        if (snapshot is { IsExternallyManaged: true })
+        {
+            parts.Add("live logs unavailable");
         }
 
         if (Definition.Ports.Count > 0)
         {
             parts.Add($":{string.Join(",", Definition.Ports)}");
-
-            var owner = snapshot?.PortOwnerProcessId;
-            if (owner is int portPid && portPid != snapshot?.ProcessId)
-            {
-                parts.Add($"port PID {portPid}");
-            }
         }
 
         // Healthy services show their health note (for example "pid 1234"); an unhealthy one

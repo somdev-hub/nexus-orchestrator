@@ -62,6 +62,13 @@ public static class ServiceStateMapper
                 StartedAt: startedAt,
                 Message: message),
 
+            ServiceStatus.WaitingOnDependency => new ServiceState(
+                definition.Id,
+                ServicePhase.WaitingOnDependency,
+                HealthState.Unknown,
+                WaitingOnServiceId: snapshot.WaitingOnServiceId,
+                Message: snapshot.HealthMessage ?? $"Waiting on {snapshot.WaitingOnServiceId}."),
+
             _ => new ServiceState(definition.Id, ServicePhase.Stopped, Message: message)
         };
     }

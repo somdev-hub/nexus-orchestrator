@@ -87,8 +87,8 @@
                                     Command="{x:Bind ViewModel.StartAllCommand}"
                                     Content="Start all"
                                     Style="{StaticResource AccentButtonStyle}" />
-                                <Button Command="{x:Bind ViewModel.StopAllCommand}" Content="Stop all" />
-                                <Button Command="{x:Bind ViewModel.RestartAllCommand}" Content="Restart all" />
+                                <Button Click="OnStopAllClick" Content="Stop all" />
+                                <Button Click="OnRestartAllClick" Content="Restart all" />
 
                                 <DropDownButton Content="Run selected…">
                                     <DropDownButton.Flyout>
@@ -134,12 +134,10 @@
                                                         Command="{x:Bind ViewModel.StartSelectedCommand}"
                                                         Content="Start" />
                                                     <Button
-                                                        Click="OnFlyoutActionClick"
-                                                        Command="{x:Bind ViewModel.StopSelectedCommand}"
+                                                        Click="OnStopSelectedClick"
                                                         Content="Stop" />
                                                     <Button
-                                                        Click="OnFlyoutActionClick"
-                                                        Command="{x:Bind ViewModel.RestartSelectedCommand}"
+                                                        Click="OnRestartSelectedClick"
                                                         Content="Restart" />
                                                 </StackPanel>
                                             </StackPanel>
@@ -477,8 +475,8 @@
                                 Orientation="Horizontal"
                                 Spacing="8">
                                 <Button Command="{x:Bind ViewModel.StartCommand}" Content="Start" />
-                                <Button Command="{x:Bind ViewModel.StopCommand}" Content="Stop" />
-                                <Button Command="{x:Bind ViewModel.RestartCommand}" Content="Restart" />
+                                <Button Click="OnStopServiceClick" Content="Stop" />
+                                <Button Click="OnRestartServiceClick" Content="Restart" />
                                 <Button
                                     Command="{x:Bind ViewModel.OpenCommand}"
                                     Content="Open"

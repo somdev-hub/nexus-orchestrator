@@ -1397,7 +1397,8 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     private void RefreshSummary()
     {
         var running = Services.Count(service => service.Status == ServiceStatus.Running);
-        var starting = Services.Count(service => service.Status == ServiceStatus.Starting);
+        var starting = Services.Count(service =>
+            service.Status is ServiceStatus.Starting or ServiceStatus.WaitingOnDependency);
         var attention = Services.Count(service =>
             service.Status is ServiceStatus.Unhealthy or ServiceStatus.Failed);
         var stopped = Services.Count(service => service.Status == ServiceStatus.Stopped);

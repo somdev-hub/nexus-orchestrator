@@ -82,11 +82,22 @@ public sealed class HealthProbe : IDisposable
             .ConfigureAwait(false);
 
         var status = (int)response.StatusCode;
-        if (status != health.ExpectStatus)
+        if (status >= 500)
         {
             return HealthProbeResult.Unhealthy(
                 stopwatch.Elapsed,
-                $"HTTP {status} (expected {health.ExpectStatus})");
+                $"HTTP {status} (5xx is never healthy)");
+        }
+
+        if (!health.IsStatusAccepted(status))
+        {
+            var expectation = health.AcceptedStatuses is { Count: > 0 } patterns
+                ? "accepted statuses " + string.Join(", ", patterns)
+                : $"expected {health.ExpectStatus}";
+
+            return HealthProbeResult.Unhealthy(
+                stopwatch.Elapsed,
+                $"HTTP {status} ({expectation})");
         }
 
         if (!string.IsNullOrEmpty(health.BodyContains))

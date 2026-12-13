@@ -102,7 +102,8 @@ public sealed class TelemetryPoller : IAsyncDisposable
         bool active,
         int? processId,
         DateTimeOffset? runningSince,
-        HealthState health)
+        HealthState health,
+        int? serverProcessId = null)
     {
         if (!_definitions.TryGetValue(serviceId, out var definition) ||
             definition.Telemetry?.Kind == TelemetryKind.None)
@@ -111,7 +112,7 @@ public sealed class TelemetryPoller : IAsyncDisposable
         }
 
         _targets[serviceId] = active
-            ? new Target(true, processId, runningSince, health)
+            ? new Target(true, processId, serverProcessId, runningSince, health)
             : Target.Inactive;
     }
 
@@ -184,6 +185,12 @@ public sealed class TelemetryPoller : IAsyncDisposable
         context.RunningSince = target.RunningSince;
         context.Health = target.Health;
         context.Focused = string.Equals(_focusedId, definition.Id, StringComparison.OrdinalIgnoreCase);
+        if (context.ServerProcessId != target.ServerProcessId)
+        {
+            context.ServerProcessId = target.ServerProcessId;
+            context.ProcessCpuSamples.Clear();
+        }
+
         EnsureProcess(context, target.ProcessId);
 
         try
@@ -244,6 +251,7 @@ public sealed class TelemetryPoller : IAsyncDisposable
 
         context.DisposeProcess();
         context.ProcessId = processId;
+        context.ProcessCpuSamples.Clear();
         context.LastCpuTotal = null;
         context.LastCpuAt = null;
         context.LastExpensiveSampleAt = default;
@@ -314,9 +322,10 @@ public sealed class TelemetryPoller : IAsyncDisposable
     private sealed record Target(
         bool Active,
         int? ProcessId,
+        int? ServerProcessId,
         DateTimeOffset? RunningSince,
         HealthState Health)
     {
-        public static Target Inactive { get; } = new(false, null, null, HealthState.Unknown);
+        public static Target Inactive { get; } = new(false, null, null, null, HealthState.Unknown);
     }
 }

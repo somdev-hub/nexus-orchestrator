@@ -172,6 +172,8 @@ Key fields (full schema in `DEVELOPMENT-PLAN.md` §5):
 - `workingDirectory`, `envFile`, `env` — `{repoRoot}` expands to the active workspace root;
   env-file values are merged and explicit `env` wins.
 - `health` — `http` (status + optional body match) or `tcp`.
+  `acceptedStatuses` optionally accepts exact codes or inclusive ranges, such as
+  `["200-399"]`; connection failures and 5xx responses are never healthy.
 - `dependsOn` — dependency-ordered Start All (topological, validated for cycles).
 - `restart` — `never` / `on-failure` / `always`, with backoff and crash-loop limits.
 - `kind` — `process`, `docker`, or `endpoint` (monitor only). Docker targets run

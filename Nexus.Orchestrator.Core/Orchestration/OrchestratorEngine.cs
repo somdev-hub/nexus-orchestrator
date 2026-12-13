@@ -205,6 +205,29 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         await StartManyAsync(ids, waitForReady, cancellationToken).ConfigureAwait(false);
     }
 
+    private bool IsDependencyReady(string dependencyId)
+    {
+        if (!_definitions.TryGetValue(dependencyId, out _))
+        {
+            // Unknown dependencies are rejected by ConfigLoader; treat them as ready here so a
+            // broken catalog does not make the engine wait forever.
+            return true;
+        }
+
+        var snapshot = GetSnapshot(dependencyId);
+        return snapshot.Status == ServiceStatus.Running && snapshot.IsHealthy;
+    }
+
+    private bool HasDependencyFailed(string dependencyId)
+    {
+        if (!_definitions.TryGetValue(dependencyId, out _))
+        {
+            return false;
+        }
+
+        return GetSnapshot(dependencyId).Status == ServiceStatus.Failed;
+    }
+
     public async Task StartManyAsync(
         IEnumerable<string> serviceIds,
         bool waitForReady = true,
@@ -229,6 +252,49 @@ public sealed class OrchestratorEngine : IAsyncDisposable
                 SetStatus(runtime, ServiceStatus.Failed, $"Skipped: dependency '{failedDependency}' failed.");
                 failed.Add(definition.Id);
                 continue;
+            }
+
+            if (waitForReady && definition.DependsOn.Count > 0)
+            {
+                var waitingDependency = definition.DependsOn
+                    .FirstOrDefault(dependencyId => !IsDependencyReady(dependencyId));
+
+                if (waitingDependency is not null)
+                {
+                    var waitingRuntime = _runtimes[definition.Id];
+                    SetStatus(
+                        waitingRuntime,
+                        ServiceStatus.WaitingOnDependency,
+                        $"Waiting on {waitingDependency}.",
+                        waitingDependency);
+
+                    var dependencyReady = await WaitUntilAsync(
+                            () => definition.DependsOn.All(IsDependencyReady) ||
+                                  definition.DependsOn.Any(HasDependencyFailed),
+                            TimeSpan.FromSeconds(definition.StartTimeoutSeconds + 30),
+                            cancellationToken)
+                        .ConfigureAwait(false);
+
+                    var dependencyFailure = definition.DependsOn.FirstOrDefault(HasDependencyFailed);
+                    if (dependencyFailure is not null)
+                    {
+                        waitingRuntime.DesiredRunning = false;
+                        SetStatus(waitingRuntime, ServiceStatus.Failed, $"Skipped: dependency '{dependencyFailure}' failed.");
+                        failed.Add(definition.Id);
+                        continue;
+                    }
+
+                    if (!dependencyReady)
+                    {
+                        waitingRuntime.DesiredRunning = false;
+                        SetStatus(
+                            waitingRuntime,
+                            ServiceStatus.Failed,
+                            $"Dependency {waitingDependency} did not become ready in time.");
+                        failed.Add(definition.Id);
+                        continue;
+                    }
+                }
             }
 
             var snapshot = await StartAsync(definition.Id, cancellationToken).ConfigureAwait(false);
@@ -535,22 +601,37 @@ public sealed class OrchestratorEngine : IAsyncDisposable
             return Snapshot(runtime);
         }
 
-        // If a process is already listening on this port (started externally or by another
-        // tool), don't try to start a duplicate — adopt it as externally managed instead.
+        // If a process is already listening on this port, decide whether it belongs to this service
+        // enough to adopt it, or whether it is a real port conflict that must block the start.
         if (definition.Ports.Count > 0)
         {
-            var externalPid = PortInspector.GetListeningProcessId(definition.Ports[0]);
+            var port = definition.Ports[0];
+            var externalPid = PortInspector.GetListeningProcessId(port);
             if (externalPid is int pid)
             {
-                lock (runtime.Sync)
+                if (await IsAcceptableExternalAsync(definition, pid, cancellationToken).ConfigureAwait(false))
                 {
-                    runtime.DesiredRunning = true;
-                    runtime.ProcessId = pid;
-                    runtime.PortOwnerProcessId = pid;
-                    runtime.IsExternallyManaged = true;
-                    runtime.StartedAt = DateTimeOffset.UtcNow;
+                    lock (runtime.Sync)
+                    {
+                        runtime.DesiredRunning = true;
+                        runtime.ProcessId = pid;
+                        runtime.PortOwnerProcessId = pid;
+                        runtime.IsExternallyManaged = true;
+                        runtime.StartedAt = DateTimeOffset.UtcNow;
+                    }
+                    SetStatus(
+                        runtime,
+                        ServiceStatus.Running,
+                        $"Already running as an external process (PID {pid}, {ProcessInfo.GetDisplayName(pid)}).");
+                    return Snapshot(runtime);
                 }
-                SetStatus(runtime, ServiceStatus.Running, $"Already running (PID {pid})");
+
+                runtime.DesiredRunning = false;
+                SetStatus(
+                    runtime,
+                    ServiceStatus.Failed,
+                    $"Port {port} is in use by PID {pid} ({ProcessInfo.GetDisplayName(pid)}). " +
+                    "Stop the owner or change the service port.");
                 return Snapshot(runtime);
             }
         }
@@ -853,22 +934,55 @@ public sealed class OrchestratorEngine : IAsyncDisposable
             if (definition.Kind != ServiceKind.Docker && definition.Ports.Count > 0)
             {
                 var portOwner = PortInspector.GetListeningProcessId(definition.Ports[0]);
+
+                int? adoptablePid = null;
                 lock (runtime.Sync)
                 {
                     runtime.PortOwnerProcessId = portOwner;
 
-                    // Adopt externally managed processes: if a port is already listening
-                    // (e.g. user ran `mvn spring-boot:run` in a separate terminal), show
-                    // the service as Running so the user can stop/restart it from here.
-                    if (portOwner is int externalPid &&
-                        !_processes.IsRunning(definition.Id) &&
-                        runtime.Status is ServiceStatus.Stopped or ServiceStatus.Failed)
+                    if (portOwner is null && runtime.IsExternallyManaged &&
+                        runtime.Status is ServiceStatus.Running or ServiceStatus.Unhealthy)
+                    {
+                        runtime.IsExternallyManaged = false;
+                        runtime.ProcessId = null;
+                        runtime.DesiredRunning = false;
+                    }
+                    else if (portOwner is int externalPid &&
+                             !_processes.IsRunning(definition.Id) &&
+                             runtime.Status is ServiceStatus.Stopped or ServiceStatus.Failed)
+                    {
+                        adoptablePid = externalPid;
+                    }
+                }
+
+                if (portOwner is null && !runtime.IsExternallyManaged)
+                {
+                    // The external process disappeared; report it instead of leaving a stale PID.
+                    ServiceStatus current;
+                    lock (runtime.Sync)
+                    {
+                        current = runtime.Status;
+                    }
+
+                    if (current is ServiceStatus.Running or ServiceStatus.Unhealthy)
+                    {
+                        SetStatus(runtime, ServiceStatus.Stopped, "External process ended.");
+                    }
+                }
+                else if (adoptablePid is int externalPid &&
+                         await IsAcceptableExternalAsync(definition, externalPid, _cts.Token).ConfigureAwait(false))
+                {
+                    lock (runtime.Sync)
                     {
                         runtime.ProcessId = externalPid;
                         runtime.IsExternallyManaged = true;
                         runtime.DesiredRunning = true;
-                        SetStatus(runtime, ServiceStatus.Running, $"Already running (PID {externalPid})");
                     }
+
+                    SetStatus(
+                        runtime,
+                        ServiceStatus.Running,
+                        $"Already running as an external process (PID {externalPid}, {ProcessInfo.GetDisplayName(externalPid)}).");
                 }
             }
 
@@ -1202,6 +1316,40 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         exception is InvalidOperationException or DockerApiException or HttpRequestException
             or IOException or TimeoutException or System.Net.Sockets.SocketException;
 
+    /// <summary>
+    /// Decides whether an already-listening process is this service running externally, or a
+    /// foreign port conflict. A service with a health check is adopted only when that check
+    /// passes; a service with no check cannot be proven foreign, so it is adopted but labelled.
+    /// </summary>
+    private async Task<bool> IsAcceptableExternalAsync(
+        ServiceDefinition definition,
+        int processId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+
+        if (definition.Kind != ServiceKind.Process)
+        {
+            return false;
+        }
+
+        var health = definition.Health;
+        if (health is null || health.Type == HealthCheckType.None)
+        {
+            return true;
+        }
+
+        try
+        {
+            var probe = await _healthProbe.CheckAsync(health, cancellationToken).ConfigureAwait(false);
+            return probe.IsHealthy;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
     private void ApplyHealth(Runtime runtime, HealthProbeResult probe)
     {
         lock (runtime.Sync)
@@ -1232,11 +1380,12 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         SetStatus(runtime, ServiceStatus.Running);
     }
 
-    private void SetStatus(Runtime runtime, ServiceStatus status, string? error = null)
+    private void SetStatus(Runtime runtime, ServiceStatus status, string? error = null, string? waitingOnServiceId = null)
     {
         lock (runtime.Sync)
         {
             runtime.Status = status;
+            runtime.WaitingOnServiceId = status == ServiceStatus.WaitingOnDependency ? waitingOnServiceId : null;
 
             if (status == ServiceStatus.Running)
             {
@@ -1319,7 +1468,8 @@ public sealed class OrchestratorEngine : IAsyncDisposable
                 runtime.LastError,
                 runtime.StartedAt,
                 runtime.RestartAttempts,
-                treeCount);
+                treeCount,
+                runtime.WaitingOnServiceId);
         }
     }
 
@@ -1353,6 +1503,7 @@ public sealed class OrchestratorEngine : IAsyncDisposable
 
         bool active;
         int? processId;
+        int? portOwnerProcessId;
         DateTimeOffset? runningSince;
         HealthState health;
 
@@ -1360,6 +1511,7 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         {
             active = runtime.Status is ServiceStatus.Running or ServiceStatus.Starting or ServiceStatus.Unhealthy;
             processId = definition.Kind == ServiceKind.Process ? runtime.ProcessId : null;
+            portOwnerProcessId = definition.Kind == ServiceKind.Process ? runtime.PortOwnerProcessId : null;
             runningSince = runtime.RunningSince;
 
             health = runtime.Status switch
@@ -1376,7 +1528,7 @@ public sealed class OrchestratorEngine : IAsyncDisposable
             return;
         }
 
-        _telemetry.SetServiceActive(definition.Id, true, processId, runningSince, health);
+        _telemetry.SetServiceActive(definition.Id, true, processId, runningSince, health, portOwnerProcessId);
     }
 
     private void RaiseError(string? serviceId, string message)
@@ -1443,7 +1595,9 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         {
             await StopSelectedAsync(
                     _config.Services
-                        .Where(service => service.IsRunnable && service.Kind != ServiceKind.Docker)
+                        .Where(service => service.IsRunnable &&
+                                          service.Kind != ServiceKind.Docker &&
+                                          !_runtimes[service.Id].IsExternallyManaged)
                         .Select(service => service.Id),
                     CancellationToken.None)
                 .ConfigureAwait(false);
@@ -1571,6 +1725,8 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         public bool DesiredRunning { get; set; }
 
         public bool IsExternallyManaged { get; set; }
+
+        public string? WaitingOnServiceId { get; set; }
 
         public CancellationTokenSource? RestartCts { get; set; }
     }
