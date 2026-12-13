@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Nexus.Orchestrator.Core.Models;
+using Nexus.Orchestrator.Core.Telemetry;
 
 namespace Nexus.Orchestrator.Core.Configuration;
 
@@ -76,6 +77,21 @@ public static class ConfigLoader
         config.Profiles = new Dictionary<string, List<string>>(
             config.Profiles ?? new Dictionary<string, List<string>>(),
             StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(config.TraceUiUrl))
+        {
+            if (Uri.TryCreate(config.TraceUiUrl, UriKind.Absolute, out var traceUri) &&
+                traceUri.Scheme is "http" or "https")
+            {
+                config.TraceUiUrl = config.TraceUiUrl.TrimEnd('/');
+            }
+            else
+            {
+                issues.Add(ValidationIssue.Warning(
+                    $"traceUiUrl is not an absolute http(s) URL: {config.TraceUiUrl}"));
+                config.TraceUiUrl = null;
+            }
+        }
 
         if (config.Workspaces.Count == 0 &&
             (config.Services.Count > 0 || config.RepoRoot is not null || config.Profiles.Count > 0))
@@ -398,6 +414,7 @@ public static class ConfigLoader
         service.EffectiveEnvironment = environment;
 
         ValidateHealth(service, issues);
+        NormalizeTelemetry(service, issues);
 
         if (!string.IsNullOrWhiteSpace(service.OpenUrl) &&
             (!Uri.TryCreate(service.OpenUrl, UriKind.Absolute, out var openUri) ||
@@ -412,6 +429,61 @@ public static class ConfigLoader
         {
             issues.Add(ValidationIssue.Warning(
                 $"Unknown runMode '{service.RunMode}' (informational only).", service.Id));
+        }
+    }
+
+    private static void NormalizeTelemetry(ServiceDefinition service, ICollection<ValidationIssue> issues)
+    {
+        var telemetry = service.Telemetry;
+        if (telemetry is null)
+        {
+            return;
+        }
+
+        telemetry.Headers = new Dictionary<string, string>(
+            telemetry.Headers ?? new Dictionary<string, string>(),
+            StringComparer.OrdinalIgnoreCase);
+
+        if (telemetry.IntervalSeconds is < 1 or > 300)
+        {
+            var clamped = Math.Clamp(telemetry.IntervalSeconds, 1, 300);
+            issues.Add(ValidationIssue.Warning(
+                $"telemetry.intervalSeconds {telemetry.IntervalSeconds} is out of range; using {clamped}.",
+                service.Id));
+            telemetry.IntervalSeconds = clamped;
+        }
+
+        if (telemetry.TimeoutSeconds is < 1 or > 30)
+        {
+            var clamped = Math.Clamp(telemetry.TimeoutSeconds, 1, 30);
+            issues.Add(ValidationIssue.Warning(
+                $"telemetry.timeoutSeconds {telemetry.TimeoutSeconds} is out of range; using {clamped}.",
+                service.Id));
+            telemetry.TimeoutSeconds = clamped;
+        }
+
+        if (!string.IsNullOrWhiteSpace(telemetry.BaseUrl) &&
+            (!Uri.TryCreate(telemetry.BaseUrl, UriKind.Absolute, out var baseUri) ||
+             (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps)))
+        {
+            issues.Add(ValidationIssue.Error(
+                $"telemetry.baseUrl is not a valid absolute URL: {telemetry.BaseUrl}", service.Id));
+        }
+
+        if (telemetry.Kind == TelemetryKind.Docker &&
+            string.IsNullOrWhiteSpace(telemetry.DockerContainer))
+        {
+            issues.Add(ValidationIssue.Warning(
+                "telemetry.kind is 'docker' but telemetry.dockerContainer is not set; using process metrics.",
+                service.Id));
+            telemetry.Kind = TelemetryKind.Process;
+        }
+
+        if (telemetry.Kind == TelemetryKind.Process &&
+            (!string.IsNullOrWhiteSpace(telemetry.HealthPath) || !string.IsNullOrWhiteSpace(telemetry.MetricsPath)))
+        {
+            issues.Add(ValidationIssue.Warning(
+                "telemetry.healthPath/metricsPath are ignored for kind 'process'.", service.Id));
         }
     }
 

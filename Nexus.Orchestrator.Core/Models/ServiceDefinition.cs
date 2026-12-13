@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Nexus.Orchestrator.Core.Telemetry;
 
 namespace Nexus.Orchestrator.Core.Models;
 
@@ -62,6 +63,12 @@ public sealed class ServiceDefinition
 
     /// <summary>Optional preset: spring-boot-run, jar, npm-dev. Informational for v1.</summary>
     public string? RunMode { get; set; }
+
+    /// <summary>
+    /// Optional telemetry node. <c>null</c> means "use defaults", which is also why it is not
+    /// serialized back on save: the node only appears once the user (or an editor) sets it.
+    /// </summary>
+    public TelemetryDefinition? Telemetry { get; set; }
 
     // ---- Runtime fields, populated by ConfigLoader. Never serialized. ----
 

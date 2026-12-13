@@ -6,6 +6,8 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using Microsoft.UI.Xaml.Shapes;
+using LiveChartsCore;
+using LiveChartsCore.SkiaSharpView;
 using Windows.ApplicationModel;
 using Windows.ApplicationModel.Activation;
 using Windows.Foundation;
@@ -31,6 +33,7 @@ namespace Nexus.Orchestrator
         public App()
         {
             InitializeComponent();
+            LiveCharts.Configure(config => config.AddSkiaSharp());
         }
 
         /// <summary>

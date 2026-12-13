@@ -12,6 +12,12 @@ public sealed class OrchestratorConfig
     /// <summary>Id of the workspace selected on the Services tab.</summary>
     public string? ActiveWorkspace { get; set; }
 
+    /// <summary>
+    /// Base URL of the Jaeger UI, for example <c>http://localhost:16686</c>. When set, trace ids
+    /// in logs become links and the Telemetry page shows an Open Jaeger action.
+    /// </summary>
+    public string? TraceUiUrl { get; set; }
+
     /// <summary>All workspaces defined by the document.</summary>
     public List<WorkspaceDefinition> Workspaces { get; set; } = new();
 

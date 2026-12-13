@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml.Media;
 using Nexus.Orchestrator.Core.Models;
 using Nexus.Orchestrator.Core.Orchestration;
+using Nexus.Orchestrator.Core.Telemetry;
 using Nexus.Orchestrator.Mvvm;
 using Windows.UI;
 
@@ -17,6 +18,7 @@ public sealed class ServiceItemViewModel : ObservableObject
     private ServiceStatus _status = ServiceStatus.Stopped;
     private string _detail = string.Empty;
     private string _healthText = string.Empty;
+    private string _telemetryText = string.Empty;
     private int? _processId;
 
     public ServiceItemViewModel(ServiceDefinition definition)
@@ -77,6 +79,11 @@ public sealed class ServiceItemViewModel : ObservableObject
 
     public string HealthText => _healthText;
 
+    /// <summary>Compact live metrics line, for example "CPU 3% · 412 MB · 2m 14s · 2 err/min".</summary>
+    public string TelemetryText => _telemetryText;
+
+    public bool HasTelemetry => _telemetryText.Length > 0;
+
     public int? ProcessId => _processId;
 
     public bool CanStart =>
@@ -130,6 +137,90 @@ public sealed class ServiceItemViewModel : ObservableObject
             nameof(ProcessId),
             nameof(CanStart),
             nameof(CanStop));
+    }
+
+    /// <summary>
+    /// Applies a telemetry snapshot without touching the status/detail path, so a 5-second metric
+    /// tick never re-runs <see cref="Apply"/> or rebuilds the card description.
+    /// </summary>
+    public void ApplyTelemetry(MetricSnapshot? snapshot)
+    {
+        var text = FormatTelemetry(snapshot);
+
+        if (string.Equals(text, _telemetryText, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _telemetryText = text;
+        OnPropertyChanged(nameof(TelemetryText), nameof(HasTelemetry));
+    }
+
+    private static string FormatTelemetry(MetricSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return string.Empty;
+        }
+
+        var parts = new List<string>(5);
+
+        if (snapshot.CpuPercent is double cpu)
+        {
+            parts.Add($"CPU {cpu:0.#}%");
+        }
+
+        if (snapshot.WorkingSetBytes is long workingSet)
+        {
+            parts.Add(FormatBytes(workingSet));
+        }
+
+        if (snapshot.Uptime is TimeSpan uptime && uptime > TimeSpan.Zero)
+        {
+            parts.Add(FormatUptime(uptime));
+        }
+
+        if (snapshot.ErrorRatePerMinute is double errors && errors > 0)
+        {
+            parts.Add($"{errors:0.#} err/min");
+        }
+
+        if (snapshot.WarningRatePerMinute is double warnings && warnings > 0)
+        {
+            parts.Add($"{warnings:0.#} warn/min");
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        const double mebibyte = 1024d * 1024d;
+        const double gibibyte = mebibyte * 1024d;
+
+        return bytes >= gibibyte
+            ? $"{bytes / gibibyte:0.##} GB"
+            : $"{bytes / mebibyte:0} MB";
+    }
+
+    private static string FormatUptime(TimeSpan value)
+    {
+        if (value.TotalDays >= 1)
+        {
+            return $"{(int)value.TotalDays}d {value.Hours}h";
+        }
+
+        if (value.TotalHours >= 1)
+        {
+            return $"{(int)value.TotalHours}h {value.Minutes:00}m";
+        }
+
+        if (value.TotalMinutes >= 1)
+        {
+            return $"{(int)value.TotalMinutes}m {value.Seconds:00}s";
+        }
+
+        return $"{Math.Max(0, (int)value.TotalSeconds)}s";
     }
 
     private string BuildDetail(ServiceSnapshot? snapshot)

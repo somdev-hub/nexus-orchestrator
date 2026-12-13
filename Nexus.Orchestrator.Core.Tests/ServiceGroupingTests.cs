@@ -76,12 +76,11 @@ public sealed class ServiceGroupingTests
         var groups = ServiceGrouping.Group(result.Config!.Services);
 
         Assert.Equal(
-            new[] { "docker", "backend", "frontend", "infrastructure" },
+            new[] { "docker", "backend", "frontend" },
             groups.Select(group => group.Key));
 
-        Assert.Single(groups[0].Services);
+        Assert.Equal(4, groups[0].Services.Count);
         Assert.Equal(7, groups[1].Services.Count);
         Assert.Equal(4, groups[2].Services.Count);
-        Assert.Single(groups[3].Services);
     }
 }

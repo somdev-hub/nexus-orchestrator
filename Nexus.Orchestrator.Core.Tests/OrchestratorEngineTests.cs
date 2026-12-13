@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using Nexus.Orchestrator.Core.Models;
 using Nexus.Orchestrator.Core.Orchestration;
+using Nexus.Orchestrator.Core.Telemetry;
 
 namespace Nexus.Orchestrator.Core.Tests;
 
@@ -375,6 +376,75 @@ public sealed class OrchestratorEngineTests
             "code 5",
             engine.GetSnapshot("docker-bad").LastError,
             StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Publishes_telemetry_for_a_running_process_and_clears_it_on_stop()
+    {
+        using var temp = new TempDirectory();
+        var config = new OrchestratorConfig
+        {
+            Services =
+            {
+                new ServiceDefinition
+                {
+                    Id = "telemetry-ping",
+                    Name = "Telemetry Ping",
+                    Command = "cmd",
+                    Args = { "/d", "/s", "/c", "ping -n 60 127.0.0.1 > nul" },
+                    StopTimeoutSeconds = 10,
+                    Restart = new RestartOptions { Policy = RestartPolicy.Never },
+                    Telemetry = new TelemetryDefinition
+                    {
+                        Kind = TelemetryKind.Process,
+                        IntervalSeconds = 1
+                    }
+                }
+            }
+        };
+
+        await using var engine = new OrchestratorEngine(config, temp.Path);
+
+        var sampled = new TaskCompletionSource<MetricSnapshot>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleared = new TaskCompletionSource<MetricSnapshot>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var sampledOnce = false;
+
+        engine.TelemetryUpdated += (_, e) =>
+        {
+            var snapshot = e.Snapshot;
+
+            if (snapshot.ServiceId != "telemetry-ping")
+            {
+                return;
+            }
+
+            if (snapshot.WorkingSetBytes is > 0)
+            {
+                sampledOnce = true;
+                sampled.TrySetResult(snapshot);
+            }
+            else if (sampledOnce && snapshot.Health == HealthState.Unknown && snapshot.CpuPercent is null)
+            {
+                cleared.TrySetResult(snapshot);
+            }
+        };
+
+        await engine.StartAsync("telemetry-ping");
+        Assert.True(
+            await WaitUntilAsync(
+                () => engine.GetSnapshot("telemetry-ping").Status == ServiceStatus.Running,
+                TimeSpan.FromSeconds(10)));
+
+        var sampleCompleted = await Task.WhenAny(sampled.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+        Assert.Same(sampled.Task, sampleCompleted);
+        Assert.True((await sampled.Task).WorkingSetBytes > 0);
+
+        await engine.StopAsync("telemetry-ping");
+
+        var clearedCompleted = await Task.WhenAny(cleared.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+        Assert.Same(cleared.Task, clearedCompleted);
     }
 
     private static async Task<bool> WaitUntilAsync(Func<bool> condition, TimeSpan timeout)

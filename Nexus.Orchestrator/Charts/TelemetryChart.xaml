@@ -1,0 +1,23 @@
+<UserControl
+	x:Class="Nexus.Orchestrator.Charts.TelemetryChart"
+	xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+	xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+	xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+	xmlns:lc="using:LiveChartsCore.SkiaSharpView.WinUI"
+	xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+	mc:Ignorable="d"
+	d:DesignHeight="200"
+	d:DesignWidth="400">
+
+	<lc:CartesianChart
+		x:Name="Chart"
+		Series="{x:Bind ViewModel.Series, Mode=OneWay}"
+		XAxes="{x:Bind ViewModel.XAxes, Mode=OneWay}"
+		YAxes="{x:Bind ViewModel.YAxes, Mode=OneWay}"
+		DrawMargin="{x:Bind ViewModel.DrawMargin, Mode=OneWay}"
+		Margin="{x:Bind ViewModel.Margin, Mode=OneWay}"
+		Tooltip="{x:Bind ViewModel.Tooltip, Mode=OneWay}"
+		AnimationsSpeed="{x:Bind ViewModel.AnimationsSpeed, Mode=OneWay}"
+		AutomationProperties.Name="{x:Bind ViewModel.AutomationName, Mode=OneWay}"/>
+
+</UserControl>

@@ -294,6 +294,13 @@ public static class AnsiTextBehavior
         typeof(AnsiTextBehavior),
         new PropertyMetadata(null, OnTextChanged));
 
+    /// <summary>Optional Jaeger URL; when set, a small link is appended to the line.</summary>
+    public static readonly DependencyProperty TraceUrlProperty = DependencyProperty.RegisterAttached(
+        "TraceUrl",
+        typeof(string),
+        typeof(AnsiTextBehavior),
+        new PropertyMetadata(null, OnTraceUrlChanged));
+
     public static string GetText(DependencyObject obj) => (string?)obj.GetValue(TextProperty) ?? string.Empty;
 
     public static void SetText(DependencyObject obj, string value) => obj.SetValue(TextProperty, value);
@@ -302,7 +309,15 @@ public static class AnsiTextBehavior
 
     public static void SetDefaultForeground(DependencyObject obj, Brush? value) => obj.SetValue(DefaultForegroundProperty, value);
 
-    private static void OnTextChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    public static string GetTraceUrl(DependencyObject obj) => (string?)obj.GetValue(TraceUrlProperty) ?? string.Empty;
+
+    public static void SetTraceUrl(DependencyObject obj, string value) => obj.SetValue(TraceUrlProperty, value);
+
+    private static void OnTextChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => Rebuild(d);
+
+    private static void OnTraceUrlChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => Rebuild(d);
+
+    private static void Rebuild(DependencyObject d)
     {
         if (d is not RichTextBlock rtb)
         {
@@ -311,6 +326,7 @@ public static class AnsiTextBehavior
 
         string text = GetText(d);
         Brush? defaultFg = GetDefaultForeground(d);
+        string traceUrl = GetTraceUrl(d);
 
         rtb.Blocks.Clear();
         var paragraph = new Paragraph();
@@ -318,6 +334,17 @@ public static class AnsiTextBehavior
         foreach (var inline in AnsiParser.Parse(text, defaultFg))
         {
             paragraph.Inlines.Add(inline);
+        }
+
+        if (Uri.TryCreate(traceUrl, UriKind.Absolute, out var uri) &&
+            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        {
+            var link = new Hyperlink
+            {
+                NavigateUri = uri
+            };
+            link.Inlines.Add(new Run { Text = "  ↗" });
+            paragraph.Inlines.Add(link);
         }
 
         rtb.Blocks.Add(paragraph);

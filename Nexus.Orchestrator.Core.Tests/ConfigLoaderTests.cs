@@ -273,9 +273,9 @@ public sealed class ConfigLoaderTests
         var result = ConfigLoader.LoadFromFile(path);
 
         Assert.True(result.IsValid, string.Join(Environment.NewLine, result.Errors));
-        Assert.Equal(13, result.Config!.Services.Count);
+        Assert.Equal(15, result.Config!.Services.Count);
         Assert.Equal(
-            13,
+            15,
             result.Config.Services
                 .Select(service => service.Id)
                 .Distinct(StringComparer.OrdinalIgnoreCase)

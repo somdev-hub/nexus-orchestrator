@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Windows.Input;
 using Nexus.Orchestrator.Core.Logs;
@@ -11,7 +12,7 @@ namespace Nexus.Orchestrator.ViewModels;
 /// </summary>
 public sealed class ConsolePaneViewModel : ObservableObject
 {
-    private const int MaxLines = 250;
+    public const int MaxLines = 250;
 
     public ConsolePaneViewModel(ServiceItemViewModel service, MainViewModel owner)
     {
@@ -30,12 +31,15 @@ public sealed class ConsolePaneViewModel : ObservableObject
 
     public bool IsEmpty => Lines.Count == 0;
 
-    public void Append(LogLine line)
+    public void Append(LogLine line, bool showTimestamps, string? traceUiUrl, string? highlight)
     {
         Lines.Add(new LogLineViewModel(
             line,
             showService: false,
-            treatStandardErrorAsError: Service.Definition.Kind != Core.Models.ServiceKind.Docker));
+            treatStandardErrorAsError: Service.Definition.Kind != Core.Models.ServiceKind.Docker,
+            highlight: highlight,
+            traceUiUrl: traceUiUrl,
+            showTimestamps: showTimestamps));
 
         while (Lines.Count > MaxLines)
         {
@@ -57,5 +61,27 @@ public sealed class ConsolePaneViewModel : ObservableObject
 
         Lines.Clear();
         OnPropertyChanged(nameof(IsEmpty));
+    }
+
+    /// <summary>Rebuilds all log lines to reflect a change in the show-timestamps setting.</summary>
+    public void SetLines(IEnumerable<LogLine> lines, bool showTimestamps, string? traceUiUrl, string? highlight)
+    {
+        Clear();
+
+        foreach (var line in lines)
+        {
+            Lines.Add(new LogLineViewModel(
+                line,
+                showService: false,
+                treatStandardErrorAsError: Service.Definition.Kind != Core.Models.ServiceKind.Docker,
+                highlight: highlight,
+                traceUiUrl: traceUiUrl,
+                showTimestamps: showTimestamps));
+        }
+
+        if (Lines.Count == 1)
+        {
+            OnPropertyChanged(nameof(IsEmpty));
+        }
     }
 }

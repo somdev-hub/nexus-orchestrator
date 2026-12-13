@@ -19,6 +19,7 @@ public static class ConfigWriter
         var document = new ConfigDocument
         {
             ActiveWorkspace = config.ActiveWorkspace,
+            TraceUiUrl = config.TraceUiUrl,
             Workspaces = config.Workspaces
         };
 
@@ -63,6 +64,8 @@ public static class ConfigWriter
     private sealed class ConfigDocument
     {
         public string? ActiveWorkspace { get; set; }
+
+        public string? TraceUiUrl { get; set; }
 
         public List<WorkspaceDefinition> Workspaces { get; set; } = new();
     }

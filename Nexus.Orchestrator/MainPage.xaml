@@ -40,6 +40,14 @@
                         <FontIcon Glyph="&#xE71D;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem
+                    x:Name="TelemetryNavItem"
+                    Content="Telemetry"
+                    Tag="telemetry">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE9D9;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
             </NavigationView.MenuItems>
 
             <Grid>
@@ -218,6 +226,51 @@
                     </Grid>
                 </Grid>
 
+                <!--  ===================== Telemetry =====================  -->
+                <Grid
+                    Padding="24,16,24,16"
+                    RowDefinitions="Auto,Auto,*"
+                    Visibility="{x:Bind ViewModel.IsTelemetryVisible, Mode=OneWay}">
+
+                    <Grid Margin="0,0,0,12" ColumnDefinitions="*,Auto">
+                        <StackPanel Spacing="2">
+                            <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Telemetry" />
+                            <TextBlock
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Live metrics for every service. Tier 0 (process + log rates) needs no configuration; actuator, scrape and Docker add HTTP, JVM, pool and container data." />
+                        </StackPanel>
+                        <StackPanel
+                            Grid.Column="1"
+                            VerticalAlignment="Bottom"
+                            Orientation="Horizontal"
+                            Spacing="8">
+                            <Button
+                                Command="{x:Bind ViewModel.OpenJaegerCommand}"
+                                Content="Open Jaeger"
+                                Visibility="{x:Bind ViewModel.HasTraceUi, Mode=OneWay}" />
+                            <Button Click="OnCopyTelemetryClick" Content="Copy metrics" />
+                        </StackPanel>
+                    </Grid>
+
+                    <TabView
+                        Grid.Row="1"
+                        Grid.RowSpan="2"
+                        TabWidthMode="Equal"
+                        SelectedIndex="{x:Bind ViewModel.TelemetryTab, Mode=TwoWay}">
+                        <TabViewItem x:Name="CommonTelemetryTab" Header="Common">
+                            <TabViewItem.IconSource>
+                                <SymbolIconSource Symbol="Globe" />
+                            </TabViewItem.IconSource>
+                        </TabViewItem>
+                        <TabViewItem x:Name="ServiceTelemetryTab" Header="Service">
+                            <TabViewItem.IconSource>
+                                <SymbolIconSource Symbol="Contact" />
+                            </TabViewItem.IconSource>
+                        </TabViewItem>
+                    </TabView>
+                </Grid>
+
                 <!--  ===================== Services =====================  -->
                 <Grid Visibility="{x:Bind ViewModel.IsServicesVisible, Mode=OneWay}">
 
@@ -325,6 +378,13 @@
                                                                 VerticalAlignment="Center"
                                                                 Orientation="Horizontal"
                                                                 Spacing="6">
+                                                                <TextBlock
+                                                                    Margin="0,0,8,0"
+                                                                    VerticalAlignment="Center"
+                                                                    FontSize="12"
+                                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                    Text="{x:Bind TelemetryText, Mode=OneWay}"
+                                                                    Visibility="{x:Bind HasTelemetry, Mode=OneWay}" />
                                                                 <Ellipse
                                                                     Width="8"
                                                                     Height="8"
@@ -404,6 +464,11 @@
                                         Foreground="{x:Bind ViewModel.SelectedService.StatusBrush, Mode=OneWay}"
                                         Text="{x:Bind ViewModel.SelectedService.StatusText, Mode=OneWay}" />
                                 </StackPanel>
+                                <TextBlock
+                                    FontSize="12"
+                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                    Text="{x:Bind ViewModel.SelectedService.TelemetryText, Mode=OneWay}"
+                                    Visibility="{x:Bind ViewModel.SelectedService.HasTelemetry, Mode=OneWay}" />
                             </StackPanel>
 
                             <StackPanel
@@ -421,6 +486,12 @@
                                 <Button Click="OnEditServiceClick" Content="Edit" />
                                 <Button Click="OnDeleteServiceClick" Content="Remove" />
                                 <Button Command="{x:Bind ViewModel.ClearLogsCommand}" Content="Clear" />
+                                <ToggleSwitch
+                                    x:Name="TimestampToggle"
+                                    IsOn="{x:Bind ViewModel.ShowTimestamps, Mode=TwoWay}"
+                                    OffContent="Timestamps"
+                                    OnContent="Timestamps"
+                                    ToolTipService.ToolTip="Show/hide timestamps in log lines" />
                             </StackPanel>
                         </Grid>
 
@@ -478,7 +549,8 @@
                                                 FontSize="12"
                                                 IsTextSelectionEnabled="True"
                                                 views:AnsiTextBehavior.Text="{x:Bind Text}"
-                                                views:AnsiTextBehavior.DefaultForeground="{x:Bind Foreground}" />
+                                                views:AnsiTextBehavior.DefaultForeground="{x:Bind Foreground}"
+                                                views:AnsiTextBehavior.TraceUrl="{x:Bind TraceUrl}" />
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>

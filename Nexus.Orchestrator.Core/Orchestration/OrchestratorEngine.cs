@@ -1,7 +1,10 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using Nexus.Orchestrator.Core.Health;
 using Nexus.Orchestrator.Core.Logs;
 using Nexus.Orchestrator.Core.Models;
 using Nexus.Orchestrator.Core.Processes;
+using Nexus.Orchestrator.Core.Telemetry;
 
 namespace Nexus.Orchestrator.Core.Orchestration;
 
@@ -16,6 +19,7 @@ public sealed class OrchestratorEngine : IAsyncDisposable
     private readonly ProcessManager _processes = new();
     private readonly LogHub _logs;
     private readonly HealthProbe _healthProbe = new();
+    private readonly TelemetryPoller _telemetry;
     private readonly Dictionary<string, Runtime> _runtimes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ServiceDefinition> _definitions = new(StringComparer.OrdinalIgnoreCase);
 
@@ -44,8 +48,17 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         _processes.OutputReceived += OnProcessOutput;
         _processes.ProcessExited += OnProcessExited;
 
+        _telemetry = new TelemetryPoller(config.Services, new RoutingTelemetryAdapter(_logs.GetLogStats));
+        _telemetry.Updated += OnTelemetryUpdated;
+        _ = _telemetry.StartAsync();
+
         _healthLoop = Task.Run(HealthLoopAsync);
     }
+
+    /// <summary>Raised from a background thread when a service's telemetry snapshot changes.</summary>
+    public event EventHandler<TelemetryEventArgs>? TelemetryUpdated;
+
+    public TelemetryPoller Telemetry => _telemetry;
 
     /// <summary>Raised from a background thread whenever a service state changes.</summary>
     public event EventHandler<ServiceSnapshot>? StateChanged;
@@ -248,7 +261,25 @@ public sealed class OrchestratorEngine : IAsyncDisposable
 
             if (!_processes.IsRunning(serviceId))
             {
-                SetStatus(runtime, ServiceStatus.Stopped);
+                // Externally managed process (adopted from a port that was already in use):
+                // kill it directly by PID.
+                if (runtime.IsExternallyManaged && runtime.PortOwnerProcessId is int externalPid)
+                {
+                    SetStatus(runtime, ServiceStatus.Stopping);
+                    TryTaskKill(externalPid);
+                    lock (runtime.Sync)
+                    {
+                        runtime.IsExternallyManaged = false;
+                        runtime.ProcessId = null;
+                        runtime.PortOwnerProcessId = null;
+                        runtime.DesiredRunning = false;
+                    }
+                    SetStatus(runtime, ServiceStatus.Stopped, "Stopped externally managed process.");
+                }
+                else
+                {
+                    SetStatus(runtime, ServiceStatus.Stopped);
+                }
                 return;
             }
 
@@ -359,6 +390,26 @@ public sealed class OrchestratorEngine : IAsyncDisposable
             return Snapshot(runtime);
         }
 
+        // If a process is already listening on this port (started externally or by another
+        // tool), don't try to start a duplicate — adopt it as externally managed instead.
+        if (definition.Ports.Count > 0)
+        {
+            var externalPid = PortInspector.GetListeningProcessId(definition.Ports[0]);
+            if (externalPid is int pid)
+            {
+                lock (runtime.Sync)
+                {
+                    runtime.DesiredRunning = true;
+                    runtime.ProcessId = pid;
+                    runtime.PortOwnerProcessId = pid;
+                    runtime.IsExternallyManaged = true;
+                    runtime.StartedAt = DateTimeOffset.UtcNow;
+                }
+                SetStatus(runtime, ServiceStatus.Running, $"Already running (PID {pid})");
+                return Snapshot(runtime);
+            }
+        }
+
         CancelScheduledRestart(runtime);
 
         if (!isRestart)
@@ -391,6 +442,8 @@ public sealed class OrchestratorEngine : IAsyncDisposable
             runtime.StartedAt = DateTimeOffset.UtcNow;
             runtime.ProcessId = result.ProcessId;
         }
+
+        UpdateTelemetryState(runtime);
 
         if (definition.Kind == ServiceKind.Docker)
         {
@@ -592,6 +645,19 @@ public sealed class OrchestratorEngine : IAsyncDisposable
                 lock (runtime.Sync)
                 {
                     runtime.PortOwnerProcessId = portOwner;
+
+                    // Adopt externally managed processes: if a port is already listening
+                    // (e.g. user ran `mvn spring-boot:run` in a separate terminal), show
+                    // the service as Running so the user can stop/restart it from here.
+                    if (portOwner is int externalPid &&
+                        !_processes.IsRunning(definition.Id) &&
+                        runtime.Status is ServiceStatus.Stopped or ServiceStatus.Failed)
+                    {
+                        runtime.ProcessId = externalPid;
+                        runtime.IsExternallyManaged = true;
+                        runtime.DesiredRunning = true;
+                        SetStatus(runtime, ServiceStatus.Running, $"Already running (PID {externalPid})");
+                    }
                 }
             }
 
@@ -819,6 +885,7 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         }
 
         RaiseStateChanged(runtime);
+        UpdateTelemetryState(runtime);
     }
 
     private void MarkRunning(Runtime runtime, string message)
@@ -860,6 +927,7 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         }
 
         RaiseStateChanged(runtime);
+        UpdateTelemetryState(runtime);
     }
 
     private void CancelScheduledRestart(Runtime runtime)
@@ -914,6 +982,7 @@ public sealed class OrchestratorEngine : IAsyncDisposable
                 runtime.Status,
                 processId,
                 runtime.PortOwnerProcessId,
+                runtime.IsExternallyManaged,
                 runtime.IsHealthy,
                 runtime.HealthMessage,
                 runtime.LastError,
@@ -933,6 +1002,50 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         {
             // A faulty subscriber must not break the supervisor.
         }
+    }
+
+    private void OnTelemetryUpdated(object? sender, TelemetryEventArgs e)
+    {
+        try
+        {
+            TelemetryUpdated?.Invoke(this, e);
+        }
+        catch
+        {
+            // A faulty subscriber must not break the poller.
+        }
+    }
+
+    private void UpdateTelemetryState(Runtime runtime)
+    {
+        var definition = runtime.Definition;
+
+        bool active;
+        int? processId;
+        DateTimeOffset? runningSince;
+        HealthState health;
+
+        lock (runtime.Sync)
+        {
+            active = runtime.Status is ServiceStatus.Running or ServiceStatus.Starting or ServiceStatus.Unhealthy;
+            processId = definition.Kind == ServiceKind.Process ? runtime.ProcessId : null;
+            runningSince = runtime.RunningSince;
+
+            health = runtime.Status switch
+            {
+                ServiceStatus.Running when runtime.IsHealthy => HealthState.Up,
+                ServiceStatus.Unhealthy => HealthState.Down,
+                _ => HealthState.Unknown
+            };
+        }
+
+        if (!active)
+        {
+            _telemetry.SetServiceActive(definition.Id, false, null, null, HealthState.Unknown);
+            return;
+        }
+
+        _telemetry.SetServiceActive(definition.Id, true, processId, runningSince, health);
     }
 
     private void RaiseError(string? serviceId, string message)
@@ -1014,6 +1127,17 @@ public sealed class OrchestratorEngine : IAsyncDisposable
 
         _healthProbe.Dispose();
 
+        _telemetry.Updated -= OnTelemetryUpdated;
+
+        try
+        {
+            await _telemetry.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            // Shutting down anyway.
+        }
+
         try
         {
             await _logs.CompleteAsync().ConfigureAwait(false);
@@ -1031,6 +1155,27 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         }
 
         _cts.Dispose();
+    }
+
+    /// <summary>Best-effort kill of a process by PID (used for externally managed services).</summary>
+    private static void TryTaskKill(int pid)
+    {
+        try
+        {
+            using var _ = Process.Start(new ProcessStartInfo
+            {
+                FileName = "taskkill.exe",
+                Arguments = $"/PID {pid} /T /F",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
+        {
+            // Best effort.
+        }
     }
 
     private sealed class Runtime
@@ -1069,6 +1214,8 @@ public sealed class OrchestratorEngine : IAsyncDisposable
         public bool LogReady { get; set; }
 
         public bool DesiredRunning { get; set; }
+
+        public bool IsExternallyManaged { get; set; }
 
         public CancellationTokenSource? RestartCts { get; set; }
     }

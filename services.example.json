@@ -2,6 +2,9 @@
   // Copy this file to services.json and adjust as needed.
   // repoRoot is resolved relative to this file, so ".." points at the project nexus root.
   "repoRoot": "..",
+  // Jaeger UI base URL. When set, 32-hex trace ids in logs become links and the
+  // Telemetry page gains an "Open Jaeger" action.
+  "traceUiUrl": "http://localhost:16686",
   "profiles": {
     "backend": [
       "keycloak",
@@ -18,6 +21,12 @@
       "nexus-direct",
       "nexus-admin",
       "nexus-suite"
+    ],
+    "infrastructure": [
+      "keycloak",
+      "kafka",
+      "redis",
+      "jaeger"
     ],
     "minimal": [
       "iam",
@@ -44,7 +53,28 @@
         "timeoutSeconds": 5
       },
       "openUrl": "http://localhost:9090",
-      "autoStart": true
+      "autoStart": true,
+      "telemetry": { "kind": "docker", "dockerContainer": "keycloak", "intervalSeconds": 10 }
+    },
+    {
+      // In-memory Jaeger: OTLP receivers 4317/4318, UI 16686. Capped at 20k traces.
+      "id": "jaeger",
+      "name": "Jaeger",
+      "group": "infrastructure",
+      "kind": "docker",
+      "command": "docker",
+      "args": [
+        "compose", "-f", "docker-compose.yml", "up", "-d"
+      ],
+      "stopCommand": "docker",
+      "stopArgs": ["compose", "-f", "docker-compose.yml", "down"],
+      "workingDirectory": "{repoRoot}/nexus-orchestrator",
+      "ports": [16686, 4317, 4318],
+      "health": { "type": "tcp", "host": "127.0.0.1", "port": 16686, "timeoutSeconds": 5 },
+      "telemetry": { "kind": "docker", "dockerContainer": "nexus-jaeger", "intervalSeconds": 10 },
+      "openUrl": "http://localhost:16686",
+      "autoStart": true,
+      "startTimeoutSeconds": 180
     },
     {
       "id": "iam",
@@ -90,6 +120,7 @@
       "dependsOn": ["iam"],
       "startTimeoutSeconds": 240,
       "restart": { "policy": "on-failure", "maxRestarts": 5, "backoffSeconds": [2, 5, 10, 30] },
+      "telemetry": { "kind": "auto", "metricsPath": "/actuator/prometheus" },
       "autoStart": true
     },
     {
@@ -198,18 +229,36 @@
       "autoStart": false
     },
     {
-      "id": "redis-local",
-      "name": "Redis (local)",
+      "id": "redis",
+      "name": "Redis",
       "group": "infrastructure",
-      "kind": "endpoint",
+      "kind": "docker",
+      "command": "docker",
+      "args": [
+        "run", "--rm", "--name", "nexus-redis",
+        "-p", "6060:6379",
+        "redis:alpine"
+      ],
+      "stopCommand": "docker",
+      "stopArgs": ["stop", "nexus-redis"],
+      "workingDirectory": "{repoRoot}",
       "ports": [6060],
-      "health": {
-        "type": "tcp",
-        "host": "localhost",
-        "port": 6060,
-        "timeoutSeconds": 3
-      },
+      "health": { "type": "tcp", "host": "localhost", "port": 6060, "timeoutSeconds": 3 },
       "autoStart": false
+    },
+    {
+      "id": "kafka",
+      "name": "kafka",
+      "group": "infrastructure",
+      "kind": "docker",
+      "command": "docker",
+      "args": ["compose", "-f", "docker-compose.yml", "up", "-d"],
+      "stopCommand": "docker",
+      "stopArgs": ["compose", "-f", "docker-compose.yml", "stop"],
+      "workingDirectory": "{repoRoot}/nexus/CMS",
+      "ports": [9092],
+      "health": { "type": "tcp", "host": "localhost", "port": 9092, "timeoutSeconds": 5 },
+      "autoStart": true
     },
     {
       "id": "hr-web",

@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Linq;
 using System.Windows.Input;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -9,6 +11,7 @@ using Nexus.Orchestrator.Core.Logs;
 using Nexus.Orchestrator.Core.Models;
 using Nexus.Orchestrator.Core.Orchestration;
 using Nexus.Orchestrator.Core.Processes;
+using Nexus.Orchestrator.Core.Telemetry;
 using Nexus.Orchestrator.Mvvm;
 
 namespace Nexus.Orchestrator.ViewModels;
@@ -29,6 +32,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     private OrchestratorConfig? _config;
     private LogHub? _logs;
     private ServiceItemViewModel? _selectedService;
+    private TelemetryRowViewModel? _selectedTelemetryService;
     private WorkspaceItemViewModel? _activeWorkspace;
     private string? _selectedProfile;
     private string? _pendingSelectionId;
@@ -40,8 +44,10 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     private bool _isBusy;
     private bool _disposed;
     private int _selectedSection;
+    private int _telemetryTab;
     private bool _isServiceDetailOpen;
     private bool _bulkSelection;
+    private readonly TelemetryHistoryStore _telemetryHistoryStore = new();
 
     public MainViewModel(DispatcherQueue dispatcher)
     {
@@ -113,6 +119,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         OpenCommand = CreateCommand(OpenSelectedFolder, () => !string.IsNullOrWhiteSpace(ResolveSelectedFolder()));
         OpenConfigCommand = CreateCommand(OpenConfigLocation, () => !string.IsNullOrWhiteSpace(ConfigPath));
         ClearLogsCommand = CreateCommand(ClearSelectedLogs, () => SelectedService is not null && Lines.Count > 0);
+        OpenJaegerCommand = CreateCommand(OpenJaeger, () => HasTraceUi);
 
         _logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _logTimer.Tick += (_, _) => DrainPendingLines();
@@ -129,6 +136,40 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     public ObservableCollection<ConsolePaneViewModel> Consoles { get; } = new();
 
     public ObservableCollection<ServiceSelectionViewModel> SelectionOptions { get; } = new();
+
+    /// <summary>One row per service on the Telemetry page.</summary>
+    public ObservableCollection<TelemetryRowViewModel> TelemetryRows { get; } = new();
+
+    /// <summary>Rolling history store for telemetry snapshots, used by the charts.</summary>
+    public TelemetryHistoryStore TelemetryHistoryStore => _telemetryHistoryStore;
+
+    /// <summary>Raised whenever a new snapshot is appended to the history store.</summary>
+    public event EventHandler? TelemetryHistoryStoreUpdated;
+
+    /// <summary>Current telemetry tab: 0 = common/overview, 1 = service-specific.</summary>
+    public int TelemetryTab
+    {
+        get => _telemetryTab;
+        set
+        {
+            if (SetProperty(ref _telemetryTab, value))
+            {
+                OnPropertyChanged(nameof(IsCommonTelemetryVisible), nameof(IsServiceTelemetryVisible));
+            }
+        }
+    }
+
+    public bool IsCommonTelemetryVisible => _telemetryTab == 0;
+
+    public bool IsServiceTelemetryVisible => _telemetryTab == 1;
+
+    /// <summary>Total number of services in the active workspace.</summary>
+    public int TotalServices => Services.Count;
+
+    /// <summary>Number of services currently reporting healthy (UP).</summary>
+    public int HealthyServices => TelemetryRows.Count(row => row.HealthText == "UP");
+
+    public int UnhealthyServices => TelemetryRows.Count(row => row.HealthText != "UP");
 
     /// <summary>Full log of the service opened from the Services tab.</summary>
     public ObservableCollection<LogLineViewModel> Lines { get; } = new();
@@ -163,6 +204,8 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
     public ICommand ClearLogsCommand { get; }
 
+    public ICommand OpenJaegerCommand { get; }
+
     public ServiceItemViewModel? SelectedService
     {
         get => _selectedService;
@@ -174,10 +217,26 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             }
 
             OnPropertyChanged(nameof(CanStartSelected), nameof(CanStopSelected), nameof(SelectedDetail));
+            _engine?.Telemetry.SetFocus(value?.Id);
             RefreshLogView();
             UpdateCommands();
         }
     }
+
+    /// <summary>Service selected on the service-specific telemetry tab.</summary>
+    public TelemetryRowViewModel? SelectedTelemetryService
+    {
+        get => _selectedTelemetryService;
+        set
+        {
+            if (SetProperty(ref _selectedTelemetryService, value))
+            {
+                OnPropertyChanged(nameof(SelectedTelemetryServiceId));
+            }
+        }
+    }
+
+    public string? SelectedTelemetryServiceId => SelectedTelemetryService?.Id;
 
     public WorkspaceItemViewModel? ActiveWorkspace => _activeWorkspace;
 
@@ -288,11 +347,55 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
     public void NotifyLogsExported(string filePath) => StatusMessage = $"Logs saved to {filePath}";
 
+    /// <summary>Tab-separated snapshot for the Telemetry page "Copy metrics" action.</summary>
+    public string BuildTelemetryReport()
+    {
+        var lines = new List<string> { "service\tsource\thealth\tstatus\tmetrics\thint" };
+
+        foreach (var row in TelemetryRows)
+        {
+            lines.Add(string.Join(
+                '\t',
+                row.Id,
+                row.SourceText,
+                row.HealthText,
+                row.StatusText,
+                row.MetricsText,
+                row.HintText));
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    public void NotifyTelemetryCopied() => StatusMessage = "Telemetry copied to the clipboard.";
+
     public bool HasConfig => _engine is not null;
 
     public bool IsDashboardVisible => _selectedSection == 0;
 
     public bool IsServicesVisible => _selectedSection == 1;
+
+    public bool IsTelemetryVisible => _selectedSection == 2;
+
+    /// <summary>Jaeger UI base URL, or <c>null</c> when trace links are disabled.</summary>
+    public string? TraceUiUrl => _config?.TraceUiUrl;
+
+    public bool HasTraceUi => !string.IsNullOrWhiteSpace(TraceUiUrl);
+
+    /// <summary>Whether timestamps are shown in the log console.</summary>
+    public bool ShowTimestamps
+    {
+        get => _showTimestamps;
+        set
+        {
+            if (SetProperty(ref _showTimestamps, value))
+            {
+                // Rebuild all visible log lines when the toggle changes.
+                RefreshLogLines();
+            }
+        }
+    }
+    private bool _showTimestamps;
 
     public bool IsServiceDetailOpen
     {
@@ -400,6 +503,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         Lines.Clear();
         Profiles.Clear();
         Workspaces.Clear();
+        TelemetryRows.Clear();
         _consolesById.Clear();
 
         while (_pendingLines.TryDequeue(out _))
@@ -432,6 +536,11 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             SelectionOptions.Add(new ServiceSelectionViewModel(service, OnSelectionChanged));
         }
 
+        foreach (var service in Services)
+        {
+            TelemetryRows.Add(new TelemetryRowViewModel(service));
+        }
+
         BuildServiceGroups();
         OnPropertyChanged(nameof(IsServiceListEmpty));
 
@@ -457,12 +566,20 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         _logs = _engine.Logs;
         _engine.StateChanged += OnEngineStateChanged;
         _engine.Error += OnEngineError;
+        _engine.TelemetryUpdated += OnTelemetryUpdated;
         _logs.BatchReady += OnBatchReady;
 
         foreach (var snapshot in _engine.GetSnapshots())
         {
             ApplySnapshot(snapshot);
         }
+
+        foreach (var row in TelemetryRows)
+        {
+            row.ApplyTelemetry(_engine.Telemetry.GetLast(row.Id));
+        }
+
+        OnPropertyChanged(nameof(TraceUiUrl), nameof(HasTraceUi));
 
         SelectedService = Services.FirstOrDefault(service =>
                               string.Equals(service.Id, _pendingSelectionId, StringComparison.OrdinalIgnoreCase))
@@ -493,15 +610,21 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         {
             _engine.StateChanged -= OnEngineStateChanged;
             _engine.Error -= OnEngineError;
+            _engine.TelemetryUpdated -= OnTelemetryUpdated;
             await _engine.DisposeAsync();
             _engine = null;
         }
     }
 
-    /// <summary>Switches between the dashboard (0) and the services list (1).</summary>
+    /// <summary>Switches between the dashboard (0), the services list (1), and telemetry (2).</summary>
     public void SelectSection(int index)
     {
-        index = index == 1 ? 1 : 0;
+        index = index switch
+        {
+            1 => 1,
+            2 => 2,
+            _ => 0
+        };
 
         if (index == 1)
         {
@@ -514,7 +637,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         _selectedSection = index;
-        OnPropertyChanged(nameof(IsDashboardVisible), nameof(IsServicesVisible));
+        OnPropertyChanged(nameof(IsDashboardVisible), nameof(IsServicesVisible), nameof(IsTelemetryVisible));
     }
 
     /// <summary>Shows the full log and actions for one service in the Services tab.</summary>
@@ -922,9 +1045,35 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             });
     }
 
-    private void OnEngineError(object? sender, EngineErrorEventArgs e)
+    private void OnTelemetryUpdated(object? sender, TelemetryEventArgs e)
     {
+        var snapshot = e.Snapshot;
+
         _dispatcher.TryEnqueue(
+            () =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                var item = Services.FirstOrDefault(service =>
+                    string.Equals(service.Id, snapshot.ServiceId, StringComparison.OrdinalIgnoreCase));
+
+                item?.ApplyTelemetry(snapshot);
+
+                var row = TelemetryRows.FirstOrDefault(service =>
+                    string.Equals(service.Id, snapshot.ServiceId, StringComparison.OrdinalIgnoreCase));
+
+                row?.ApplyTelemetry(snapshot);
+
+                _telemetryHistoryStore.Append(snapshot);
+                TelemetryHistoryStoreUpdated?.Invoke(this, EventArgs.Empty);
+            });
+    }
+
+    private void OnEngineError(object? sender, EngineErrorEventArgs e)
+    {        _dispatcher.TryEnqueue(
             () =>
             {
                 if (!_disposed)
@@ -948,6 +1097,10 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             string.Equals(service.Id, snapshot.ServiceId, StringComparison.OrdinalIgnoreCase));
 
         item?.Apply(snapshot);
+
+        TelemetryRows
+            .FirstOrDefault(row => string.Equals(row.Id, snapshot.ServiceId, StringComparison.OrdinalIgnoreCase))
+            ?.ApplyService();
 
         if (ReferenceEquals(item, SelectedService))
         {
@@ -1015,7 +1168,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
         foreach (var line in _logs.GetSnapshot(pane.ServiceId).TakeLast(MaxConsolePaneLines))
         {
-            pane.Append(line);
+            pane.Append(line, ShowTimestamps, TraceUiUrl, null);
         }
     }
 
@@ -1037,7 +1190,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         {
             if (_consolesById.TryGetValue(line.ServiceId, out var pane))
             {
-                pane.Append(line);
+                pane.Append(line, ShowTimestamps, TraceUiUrl, _filterText);
             }
 
             if (detailId is not null &&
@@ -1048,7 +1201,9 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
                     line,
                     showService: false,
                     treatStandardErrorAsError: SelectedService?.Definition.Kind != ServiceKind.Docker,
-                    highlight: _filterText));
+                    highlight: _filterText,
+                    traceUiUrl: TraceUiUrl,
+                    showTimestamps: ShowTimestamps));
                 detailAdded = true;
             }
         }
@@ -1089,10 +1244,34 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
                 line,
                 showService: false,
                 treatStandardErrorAsError: SelectedService.Definition.Kind != ServiceKind.Docker,
-                highlight: _filterText));
+                highlight: _filterText,
+                traceUiUrl: TraceUiUrl,
+                showTimestamps: ShowTimestamps));
         }
 
         OnPropertyChanged(nameof(HasLogLines), nameof(IsLogEmpty));
+    }
+
+    /// <summary>Rebuilds all visible log lines (detail view + dashboard consoles) when the
+    /// show-timestamps toggle changes.</summary>
+    private void RefreshLogLines()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        RefreshLogView();
+
+        foreach (var pane in Consoles)
+        {
+            var snapshot = _logs?.GetSnapshot(pane.ServiceId) ?? Enumerable.Empty<LogLine>();
+            pane.SetLines(
+                snapshot.TakeLast(ConsolePaneViewModel.MaxLines),
+                ShowTimestamps,
+                TraceUiUrl,
+                _filterText);
+        }
     }
 
     private bool MatchesFilter(LogLine line)
@@ -1201,9 +1380,28 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    private void OpenConfigLocation()
+    private void OpenJaeger()
     {
+        var url = TraceUiUrl;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            StatusMessage = "Set traceUiUrl in services.json to open Jaeger.";
+            return;
+        }
+
         try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            StatusMessage = $"Opened {url}";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            StatusMessage = $"Could not open {url}: {ex.Message}";
+        }
+    }
+
+    private void OpenConfigLocation()
+    {        try
         {
             if (File.Exists(ConfigPath))
             {

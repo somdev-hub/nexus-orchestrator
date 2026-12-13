@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Nexus.Orchestrator.Core.Logs;
 using Nexus.Orchestrator.Core.Processes;
+using Nexus.Orchestrator.Core.Telemetry.Tracing;
 using Windows.UI;
 
 namespace Nexus.Orchestrator.ViewModels;
@@ -18,17 +19,26 @@ public sealed class LogLineViewModel
         LogLine line,
         bool showService,
         bool treatStandardErrorAsError = true,
-        string? highlight = null)
+        string? highlight = null,
+        string? traceUiUrl = null,
+        bool showTimestamps = false)
     {
         Timestamp = line.Timestamp.ToLocalTime();
         ServiceId = line.ServiceId;
-        Text = showService
-            ? $"{Timestamp:HH:mm:ss.fff} [{line.ServiceId}] {line.Text}"
-            : $"{Timestamp:HH:mm:ss.fff} {line.Text}";
+        Text = showTimestamps
+            ? showService
+                ? $"{Timestamp:HH:mm:ss.fff} [{line.ServiceId}] {line.Text}"
+                : $"{Timestamp:HH:mm:ss.fff} {line.Text}"
+            : showService
+                ? $"[{line.ServiceId}] {line.Text}"
+                : line.Text;
         Highlight = highlight ?? string.Empty;
 
         IsStandardError = line.Stream == LogStream.StandardError;
         _standardErrorIsError = treatStandardErrorAsError;
+
+        TraceId = TraceTokenSplitter.ExtractTraceId(line.Text);
+        TraceUrl = TraceTokenSplitter.BuildTraceUrl(traceUiUrl, TraceId) ?? string.Empty;
 
         // docker compose writes its normal progress to stderr, so only colour it red when
         // a line actually looks like a failure.
@@ -43,6 +53,14 @@ public sealed class LogLineViewModel
 
     /// <summary>Active log filter, highlighted inside <see cref="Text"/>.</summary>
     public string Highlight { get; }
+
+    /// <summary>Trace id found in the line, or <c>null</c>.</summary>
+    public string? TraceId { get; }
+
+    /// <summary>Absolute Jaeger URL for <see cref="TraceId"/>; empty when links are disabled.</summary>
+    public string TraceUrl { get; }
+
+    public bool HasTrace => TraceUrl.Length > 0;
 
     public bool IsError { get; }
 

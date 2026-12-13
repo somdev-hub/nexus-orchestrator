@@ -3,11 +3,11 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Nexus.Orchestrator.Core.Logs;
 using Nexus.Orchestrator.ViewModels;
 using Nexus.Orchestrator.Views;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -33,6 +33,10 @@ public sealed partial class MainPage : Page
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
 
         Nav.SelectedItem = DashboardNavItem;
+
+        // Instantiate telemetry tab views (they need the ViewModel in their constructor).
+        CommonTelemetryTab.Content = new CommonTelemetryView(ViewModel);
+        ServiceTelemetryTab.Content = new ServiceTelemetryView(ViewModel);
 
         // Catch every path that flips the toggle, including UI Automation.
         ServicesWrapToggle.RegisterPropertyChangedCallback(
@@ -75,16 +79,29 @@ public sealed partial class MainPage : Page
 
     private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (args.SelectedItemContainer?.Tag is string tag)
+        var container = args.SelectedItemContainer as NavigationViewItem
+            ?? args.SelectedItem as NavigationViewItem;
+        if (container?.Tag is string tag)
         {
-            ViewModel.SelectSection(
-                string.Equals(tag, "services", StringComparison.OrdinalIgnoreCase) ? 1 : 0);
+            ViewModel.SelectSection(tag.ToLowerInvariant() switch
+            {
+                "services" => 1,
+                "telemetry" => 2,
+                _ => 0
+            });
         }
     }
 
-    private void OnServiceCardClick(object sender, RoutedEventArgs e)
+    private void OnCopyTelemetryClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: ServiceItemViewModel service })
+        var package = new DataPackage();
+        package.SetText(ViewModel.BuildTelemetryReport());
+        Clipboard.SetContent(package);
+        ViewModel.NotifyTelemetryCopied();
+    }
+
+    private void OnServiceCardClick(object sender, RoutedEventArgs e)
+    {        if (sender is FrameworkElement { DataContext: ServiceItemViewModel service })
         {
             ViewModel.OpenServiceDetail(service);
         }
@@ -344,7 +361,8 @@ public sealed partial class MainPage : Page
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(MainViewModel.IsDashboardVisible)
-            or nameof(MainViewModel.IsServicesVisible))
+            or nameof(MainViewModel.IsServicesVisible)
+            or nameof(MainViewModel.IsTelemetryVisible))
         {
             SyncNavigation();
         }
@@ -366,7 +384,9 @@ public sealed partial class MainPage : Page
 
     private void SyncNavigation()
     {
-        var target = ViewModel.IsServicesVisible ? ServicesNavItem : DashboardNavItem;
+        var target = ViewModel.IsTelemetryVisible ? TelemetryNavItem
+            : ViewModel.IsServicesVisible ? ServicesNavItem
+            : DashboardNavItem;
         if (!ReferenceEquals(Nav.SelectedItem, target))
         {
             Nav.SelectedItem = target;

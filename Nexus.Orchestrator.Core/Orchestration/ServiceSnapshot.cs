@@ -26,6 +26,7 @@ public sealed record ServiceSnapshot(
     ServiceStatus Status,
     int? ProcessId,
     int? PortOwnerProcessId,
+    bool IsExternallyManaged,
     bool IsHealthy,
     string? HealthMessage,
     string? LastError,

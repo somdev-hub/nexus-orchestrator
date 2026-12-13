@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Nexus.Orchestrator.Charts.MetricCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    d:DesignHeight="120"
+    d:DesignWidth="200">
+
+    <Border
+        x:Name="RootBorder"
+        Padding="16"
+        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+        BorderThickness="1"
+        CornerRadius="{ThemeResource ControlCornerRadius}"
+        AutomationProperties.Name="{x:Bind Label, Mode=OneWay}">
+
+        <Grid ColumnDefinitions="Auto,*">
+            <FontIcon
+                x:Name="IconElement"
+                FontSize="20"
+                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                VerticalAlignment="Center" />
+
+            <StackPanel
+                Grid.Column="1"
+                Margin="12,0,0,0"
+                Spacing="4">
+
+                <TextBlock
+                    x:Name="ValueText"
+                    Style="{StaticResource TitleTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                    Text="—" />
+
+                <TextBlock
+                    x:Name="LabelText"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="Metric" />
+
+                <TextBlock
+                    x:Name="SubtitleText"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                    Text="" />
+            </StackPanel>
+        </Grid>
+    </Border>
+
+</UserControl>

@@ -1,5 +1,6 @@
 {
   "activeWorkspace": "project-nexus",
+  "traceUiUrl": "http://localhost:16686",
   "workspaces": [
     {
       "id": "project-nexus",
@@ -20,6 +21,12 @@
           "nexus-direct",
           "nexus-admin",
           "nexus-suite"
+        ],
+        "infrastructure": [
+          "keycloak",
+          "kafka",
+          "redis",
+          "jaeger"
         ],
         "minimal": [
           "iam",
@@ -75,7 +82,55 @@
               30
             ]
           },
-          "openUrl": "http://localhost:9090"
+          "openUrl": "http://localhost:9090",
+          "telemetry": {
+            "kind": "docker",
+            "dockerContainer": "keycloak",
+            "intervalSeconds": 10
+          }
+        },
+        {
+          "id": "jaeger",
+          "name": "Jaeger",
+          "group": "infrastructure",
+          "kind": "docker",
+          "command": "docker",
+          "args": [
+            "compose",
+            "-f",
+            "docker-compose.yml",
+            "up",
+            "-d"
+          ],
+          "stopCommand": "docker",
+          "stopArgs": [
+            "compose",
+            "-f",
+            "docker-compose.yml",
+            "down"
+          ],
+          "workingDirectory": "{repoRoot}/nexus-orchestrator",
+          "env": {},
+          "ports": [
+            16686,
+            4317,
+            4318
+          ],
+          "health": {
+            "type": "tcp",
+            "host": "127.0.0.1",
+            "port": 16686,
+            "timeoutSeconds": 5
+          },
+          "dependsOn": [],
+          "autoStart": true,
+          "startTimeoutSeconds": 180,
+          "telemetry": {
+            "kind": "docker",
+            "dockerContainer": "nexus-jaeger",
+            "intervalSeconds": 10
+          },
+          "openUrl": "http://localhost:16686"
         },
         {
           "id": "iam",
@@ -324,12 +379,26 @@
           }
         },
         {
-          "id": "redis-local",
-          "name": "Redis (local)",
+          "id": "redis",
+          "name": "Redis",
           "group": "infrastructure",
-          "kind": "endpoint",
-          "args": [],
-          "stopArgs": [],
+          "kind": "docker",
+          "command": "docker",
+          "args": [
+            "run",
+            "--rm",
+            "--name",
+            "nexus-redis",
+            "-p",
+            "6060:6379",
+            "redis:alpine"
+          ],
+          "stopCommand": "docker",
+          "stopArgs": [
+            "stop",
+            "nexus-redis"
+          ],
+          "workingDirectory": "{repoRoot}",
           "env": {},
           "ports": [
             6060
@@ -338,12 +407,11 @@
             "type": "tcp",
             "host": "localhost",
             "port": 6060,
-            "expectStatus": 200,
             "timeoutSeconds": 3
           },
           "dependsOn": [],
           "autoStart": false,
-          "startTimeoutSeconds": 120,
+          "startTimeoutSeconds": 30,
           "stopTimeoutSeconds": 15,
           "restart": {
             "policy": "on-failure",
@@ -524,12 +592,16 @@
           "command": "docker",
           "args": [
             "compose",
+            "-f",
+            "docker-compose.yml",
             "up",
             "-d"
           ],
           "stopCommand": "docker",
           "stopArgs": [
             "compose",
+            "-f",
+            "docker-compose.yml",
             "stop"
           ],
           "workingDirectory": "{repoRoot}/nexus/CMS",
@@ -538,9 +610,9 @@
             9092
           ],
           "health": {
-            "type": "http",
-            "url": "http://localhost:9092/",
-            "expectStatus": 200,
+            "type": "tcp",
+            "host": "localhost",
+            "port": 9092,
             "timeoutSeconds": 5
           },
           "dependsOn": [],

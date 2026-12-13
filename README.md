@@ -8,8 +8,8 @@ service management: unpackaged x64 skeleton, the complete engine (config loader,
 resolver, process manager, job objects, bounded log pipeline, health probes, restart policy,
 port ownership), and the WinUI shell (dashboard with split-console tiles and bulk/subset
 controls, Settings-style service list, per-service logs, workspaces, add/edit/remove
-services with project detection, start/stop/restart, profiles). The suite has 89 tests,
-including real process and log integration tests.
+services with project detection, start/stop/restart, profiles, live telemetry). The suite has
+146 tests, including real process, log, HTTP-endpoint and telemetry integration tests.
 
 See [`DEVELOPMENT-PLAN.md`](DEVELOPMENT-PLAN.md) for the full roadmap, architecture, config
 schema, and engineering decisions.
@@ -127,7 +127,8 @@ The left navigation has two sections.
   remembers the choice in `services.json`.
 - **Settings-style list** — every target is a rounded
   [`SettingsCard`](https://github.com/CommunityToolkit/Windows) (4 px apart) with a monochrome
-  header icon, name, detail line (ports / PID / health), and the status dot in the trailing
+  header icon, name, detail line (ports / PID / health), a compact live metrics line
+  (`CPU 3% · 412 MB · 2m 14s · 2 err/min`), and the status dot in the trailing
   content, matching Windows 11 Settings. Sections are **Docker / Backend / Frontend /
   Infrastructure**, each with a count; Docker targets always get their own section, and
   everything else follows the service's `group` field. An empty workspace shows a short
@@ -142,8 +143,18 @@ The left navigation has two sections.
 - **Service detail** — select any row (or a dashboard console) to open its full log, live
   filter, Start / Stop / Restart, **Open** (opens the service's project folder in File
   Explorer), Edit, Remove, and Clear. Filtering highlights every match in the log, and
-  restarting clears the visible output before the new run. Health checks and telemetry will
-  live here later. The back arrow returns to the list.
+  restarting clears the visible output before the new run. Live CPU, memory, uptime and
+  error/warning rates come from the telemetry sampler (Tier 0) and appear on the card, the
+  detail header and each dashboard tile. The back arrow returns to the list.
+- **Telemetry** — one row per service with source (Process / Actuator / Scrape / Docker),
+  health dot, health components, and a compact metrics line: CPU, RSS, threads, uptime,
+  request rate, p95, heap, GC, DB pool, event-loop lag and error rate, as available. Spring
+  services that expose actuator add heap, request rate, p95, Hikari and GC; containers add
+  `docker stats`; everything else falls back to process metrics. **Copy metrics** puts a
+  tab-separated snapshot on the clipboard. Nothing is stored or exported to a metrics server.
+- **Traces** — when `traceUiUrl` is set, a 32-hex trace id in any log line (Spring's
+  `[service,traceId,spanId]`, `trace_id=…`, or a bare id) becomes a link to that trace in
+  Jaeger, and the Telemetry page shows **Open Jaeger**.
 
 The log view follows the tail, colours stderr/errors, filters live, and keeps at most 3000
 lines in the UI (250 per dashboard tile). Nothing is started automatically on launch, so a
@@ -167,6 +178,22 @@ Key fields (full schema in `DEVELOPMENT-PLAN.md` §5):
   `docker compose up -d`; the app stays in Starting until that client exits with code 0,
   then marks Running once the health probe passes. A non-zero compose exit is reported as
   Failed instead of a false Running state.
+- `telemetry` — optional. `kind` is `auto` (default), `process`, `actuator`, `scrape`,
+  `docker`, or `none`; optional `baseUrl` (derived from the first port), `healthPath`,
+  `metricsPath`, `intervalSeconds` (1–300, default 5), `timeoutSeconds` (1–30, default 1),
+  `headers`, and `dockerContainer`. `scrape` means "exposes metrics in the Prometheus text
+  exposition format" — no Prometheus server is involved. Tier 0 (process + log statistics)
+  needs no configuration and works for every service.
+- `traceUiUrl` (root) — optional Jaeger UI base URL, for example
+  `http://localhost:16686`. Trailing slashes are trimmed; without it, trace ids stay plain
+  text and no dead links appear.
+
+The catalog also declares **Jaeger** as a normal Docker service (`nexus-jaeger`,
+`jaegertracing/all-in-one:1.62`). It listens on 4317/4318 (OTLP) and serves its UI on 16686;
+storage is in memory and capped at 20 000 traces. The Spring services export spans there when
+Jaeger is running; start it from the Services list (or the `all` profile) before expecting
+traces. Each service's log line carries `[<service>,<traceId>,<spanId>]`, which is what the
+orchestrator parses.
 
 ## Prerequisites checklist
 
@@ -200,6 +227,11 @@ The suite currently covers:
 - log pipeline: ring-buffer eviction, batched events, disk persistence, daily rollover,
   service-id sanitization, merged snapshot cap, ProcessManager attachment
 - health probes (HTTP status + body marker, TCP, missing configuration, failures)
+- telemetry: Prometheus text parsing (labels, escapes, NaN/Inf, timestamps), histogram p95,
+  `auto` resolution, actuator/scrape adapters (real loopback HTTP server), request and GC
+  rate deltas, snapshot merging, endpoint 404 hints
+- trace token splitting for the Spring log pattern, `trace_id=…` forms and bare 32-hex ids;
+  Jaeger URL building with and without a `{traceId}` template
 - port ownership via the IP Helper API
 - supervisor behaviour: readiness gating, endpoint monitoring, dependency order,
   crash-loop restarts, multi-service start/stop/restart, clean stop, log capture through
