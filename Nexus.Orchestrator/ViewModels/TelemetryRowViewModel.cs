@@ -102,6 +102,12 @@ public sealed class TelemetryRowViewModel : ObservableObject
             HealthState.Down => "DOWN",
             _ => "—"
         };
+        _metricsText = BuildMetrics(snapshot);
+        _hintText = snapshot.LastError ?? string.Empty;
+        _threadCount = snapshot.ThreadCount;
+        _handleCount = snapshot.HandleCount;
+        _uptime = snapshot.Uptime;
+        _lastError = snapshot.LastError;
 
         _hasTelemetry = _metricsText.Length > 0;
         _updatedText = $"updated {DateTimeOffset.UtcNow.ToLocalTime():HH:mm:ss}";
