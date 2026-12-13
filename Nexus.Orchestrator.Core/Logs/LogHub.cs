@@ -13,6 +13,7 @@ public sealed class LogHub : IAsyncDisposable
 {
     private readonly Channel<LogLine> _channel;
     private readonly LogStore _store;
+    private readonly LogGrouper _grouper = new();
 
     private readonly LogFileWriter _fileWriter;
     private readonly Task _pump;
@@ -118,9 +119,17 @@ public sealed class LogHub : IAsyncDisposable
 
     public int TotalLineCount => _store.TotalLineCount;
 
-    public void Clear(string serviceId) => _store.Clear(serviceId);
+    public void Clear(string serviceId)
+    {
+        _grouper.Remove(serviceId);
+        _store.Clear(serviceId);
+    }
 
-    public void ClearAll() => _store.ClearAll();
+    public void ClearAll()
+    {
+        _grouper.Clear();
+        _store.ClearAll();
+    }
 
     public async Task CompleteAsync()
     {
@@ -172,14 +181,16 @@ public sealed class LogHub : IAsyncDisposable
             {
                 Drain(batch);
 
+                // Coalesce bursts into ~10 UI updates per second.
+                await Task.Delay(_flushInterval, _cts.Token).ConfigureAwait(false);
+                Drain(batch);
+                FlushGroups(batch);
+
                 if (batch.Count == 0)
                 {
                     continue;
                 }
 
-                // Coalesce bursts into ~10 UI updates per second.
-                await Task.Delay(_flushInterval, _cts.Token).ConfigureAwait(false);
-                Drain(batch);
                 Emit(batch);
                 batch.Clear();
                 _fileWriter.FlushAll();
@@ -192,6 +203,7 @@ public sealed class LogHub : IAsyncDisposable
         finally
         {
             Drain(batch);
+            FlushGroups(batch);
 
             if (batch.Count > 0)
             {
@@ -207,15 +219,28 @@ public sealed class LogHub : IAsyncDisposable
     {
         while (_channel.Reader.TryRead(out var line))
         {
-            AddToBuffers(line);
-            batch.Add(line);
+            Persist(line);
+
+            foreach (var grouped in _grouper.Add(line))
+            {
+                _store.Append(grouped);
+                batch.Add(grouped);
+            }
         }
     }
 
-    private void AddToBuffers(LogLine line)
+    /// <summary>Publishes the entries the grouper is still holding (stack traces, pretty JSON).</summary>
+    private void FlushGroups(List<LogLine> batch)
     {
-        _store.Append(line);
+        foreach (var grouped in _grouper.Flush())
+        {
+            _store.Append(grouped);
+            batch.Add(grouped);
+        }
+    }
 
+    private void Persist(LogLine line)
+    {
         try
         {
             _fileWriter.Write(line);

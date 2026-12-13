@@ -486,6 +486,10 @@
                                 <Button Click="OnEditServiceClick" Content="Edit" />
                                 <Button Click="OnDeleteServiceClick" Content="Remove" />
                                 <Button Command="{x:Bind ViewModel.ClearLogsCommand}" Content="Clear" />
+                                <Button
+                                    Click="OnCopyLogsClick"
+                                    Content="Copy"
+                                    ToolTipService.ToolTip="Copy the visible log lines to the clipboard" />
                                 <ToggleSwitch
                                     x:Name="TimestampToggle"
                                     IsOn="{x:Bind ViewModel.ShowTimestamps, Mode=TwoWay}"
@@ -498,7 +502,7 @@
                         <Grid
                             Grid.Row="1"
                             Margin="0,10,0,8"
-                            ColumnDefinitions="*,Auto,Auto"
+                            ColumnDefinitions="*,Auto,Auto,Auto"
                             ColumnSpacing="8">
                             <TextBlock
                                 VerticalAlignment="Center"
@@ -511,8 +515,19 @@
                                 Click="OnDownloadLogsClick"
                                 Content="Download logs"
                                 ToolTipService.ToolTip="Save this service's buffered logs to a .log file" />
-                            <TextBox
+                            <ComboBox
                                 Grid.Column="2"
+                                Width="170"
+                                AutomationProperties.Name="Minimum log level"
+                                SelectedIndex="{x:Bind ViewModel.LogLevelIndex, Mode=TwoWay}"
+                                ToolTipService.ToolTip="Filter log lines by severity">
+                                <ComboBoxItem Content="All levels" />
+                                <ComboBoxItem Content="Info and above" />
+                                <ComboBoxItem Content="Warnings and above" />
+                                <ComboBoxItem Content="Errors only" />
+                            </ComboBox>
+                            <TextBox
+                                Grid.Column="3"
                                 Width="240"
                                 PlaceholderText="Filter logs"
                                 TextChanged="OnFilterTextChanged" />
@@ -544,13 +559,36 @@
                                     </ListView.ItemContainerStyle>
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="vm:LogLineViewModel">
-                                            <RichTextBlock
-                                                FontFamily="Cascadia Mono,Consolas"
-                                                FontSize="12"
-                                                IsTextSelectionEnabled="True"
-                                                views:AnsiTextBehavior.Text="{x:Bind Text}"
-                                                views:AnsiTextBehavior.DefaultForeground="{x:Bind Foreground}"
-                                                views:AnsiTextBehavior.TraceUrl="{x:Bind TraceUrl}" />
+                                            <StackPanel>
+                                                <RichTextBlock
+                                                    FontFamily="Cascadia Mono,Consolas"
+                                                    FontSize="12"
+                                                    IsTextSelectionEnabled="True"
+                                                    views:AnsiTextBehavior.Text="{x:Bind Text}"
+                                                    views:AnsiTextBehavior.DefaultForeground="{x:Bind Foreground}"
+                                                    views:AnsiTextBehavior.TraceUrl="{x:Bind TraceUrl}" />
+                                                <Button
+                                                    Margin="14,0,0,0"
+                                                    Padding="4,0"
+                                                    HorizontalAlignment="Left"
+                                                    AutomationProperties.Name="{x:Bind ContinuationLabel, Mode=OneWay}"
+                                                    Background="Transparent"
+                                                    BorderThickness="0"
+                                                    Click="OnToggleLogContinuationClick"
+                                                    Content="{x:Bind ContinuationLabel, Mode=OneWay}"
+                                                    FontSize="11"
+                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                    Visibility="{x:Bind ContinuationButtonVisibility}" />
+                                                <TextBlock
+                                                    Margin="30,0,0,2"
+                                                    FontFamily="Cascadia Mono,Consolas"
+                                                    FontSize="11"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    IsTextSelectionEnabled="True"
+                                                    Text="{x:Bind ContinuationText, Mode=OneWay}"
+                                                    TextWrapping="NoWrap"
+                                                    Visibility="{x:Bind ContinuationVisibility, Mode=OneWay}" />
+                                            </StackPanel>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>

@@ -231,6 +231,36 @@ public sealed partial class MainPage : Page
 
     private void OnBackToServicesClick(object sender, RoutedEventArgs e) => ViewModel.CloseServiceDetail();
 
+    private async void OnCopyLogsClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedService is not { } service)
+        {
+            return;
+        }
+
+        var visible = ViewModel.Lines.Count;
+        if (visible == 0)
+        {
+            ViewModel.NotifyLogsCopied(0);
+            return;
+        }
+
+        var text = ViewModel.BuildVisibleLogExport();
+        var package = new DataPackage();
+        package.SetText(text);
+        Clipboard.SetContent(package);
+
+        ViewModel.NotifyLogsCopied(visible);
+    }
+
+    private void OnToggleLogContinuationClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: LogLineViewModel line })
+        {
+            line.ToggleContinuation();
+        }
+    }
+
     private async void OnDownloadLogsClick(object sender, RoutedEventArgs e)
     {
         if (ViewModel.SelectedService is not { } service)

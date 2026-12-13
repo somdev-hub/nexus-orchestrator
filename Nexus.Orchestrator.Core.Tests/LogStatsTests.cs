@@ -1,4 +1,5 @@
 using Nexus.Orchestrator.Core.Logs;
+using Nexus.Orchestrator.Core.Processes;
 
 namespace Nexus.Orchestrator.Core.Tests;
 
@@ -23,6 +24,25 @@ public sealed class LogStatsTests
         Assert.NotNull(snapshot.LastErrorText);
         Assert.DoesNotContain('\u001b', snapshot.LastErrorText);
         Assert.Equal(now, snapshot.LastErrorAt);
+    }
+
+    [Fact]
+    public void Parsed_severity_counts_errors_without_the_word_error()
+    {
+        var counter = new LogStatsCounter();
+        var now = DateTimeOffset.UtcNow;
+        var line = new LogLine("iam", now, LogStream.StandardOutput, "payment declined")
+        {
+            Severity = LogSeverity.Error
+        };
+
+        counter.Observe(line);
+
+        var snapshot = counter.Snapshot(now);
+        Assert.Equal(1, snapshot.ErrorsLastMinute);
+        Assert.Equal(0, snapshot.WarningsLastMinute);
+        Assert.Equal(1, snapshot.TotalLines);
+        Assert.Equal("payment declined", snapshot.LastErrorText);
     }
 
     [Fact]

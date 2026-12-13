@@ -45,7 +45,7 @@ public sealed class LogStore
 
         _stats
             .GetOrAdd(line.ServiceId, _ => new LogStatsCounter())
-            .Observe(line.Text, line.Timestamp);
+            .Observe(line);
     }
 
     public IReadOnlyList<LogLine> GetServiceSnapshot(string serviceId) =>

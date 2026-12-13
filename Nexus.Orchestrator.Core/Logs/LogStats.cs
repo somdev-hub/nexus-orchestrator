@@ -31,8 +31,35 @@ public sealed class LogStatsCounter
             return;
         }
 
+        Observe(Classify(AnsiStripper.Strip(text)), text, timestamp);
+    }
+
+    /// <summary>
+    /// Severity-aware overload used by <see cref="LogStore"/>: a parsed level wins, and text
+    /// heuristics only run for lines the parser left at <see cref="LogSeverity.Unknown"/>.
+    /// </summary>
+    public void Observe(LogLine line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+
+        var kind = line.Severity switch
+        {
+            >= LogSeverity.Error => LogLineKind.Error,
+            LogSeverity.Warning => LogLineKind.Warning,
+            _ => Classify(AnsiStripper.Strip(line.Text))
+        };
+
+        Observe(kind, line.Text, line.Timestamp);
+    }
+
+    private void Observe(LogLineKind kind, string text, DateTimeOffset timestamp)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
         var clean = AnsiStripper.Strip(text);
-        var kind = Classify(clean);
 
         lock (_sync)
         {

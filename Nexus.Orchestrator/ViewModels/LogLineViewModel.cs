@@ -1,19 +1,35 @@
+using System.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Nexus.Orchestrator.Core.Logs;
 using Nexus.Orchestrator.Core.Processes;
 using Nexus.Orchestrator.Core.Telemetry.Tracing;
+using Nexus.Orchestrator.Mvvm;
 using Windows.UI;
 
 namespace Nexus.Orchestrator.ViewModels;
 
-public sealed class LogLineViewModel
+/// <summary>
+/// One visible log entry. Parsed severity drives the colour, and stack-trace / pretty-JSON
+/// continuations stay collapsed until the user asks for them.
+/// </summary>
+public sealed class LogLineViewModel : ObservableObject
 {
-    private static readonly Brush ErrorBrush = new SolidColorBrush(Color.FromArgb(255, 255, 138, 128));
-    private static readonly Brush WarningBrush = new SolidColorBrush(Color.FromArgb(255, 255, 213, 79));
-    private static readonly Brush DefaultBrush = ResolveDefaultBrush();
+    private static readonly Brush ErrorBrush = ResolveBrush(
+        "SystemFillColorCriticalBrush",
+        Color.FromArgb(255, 255, 138, 128));
+
+    private static readonly Brush WarningBrush = ResolveBrush(
+        "SystemFillColorCautionBrush",
+        Color.FromArgb(255, 255, 213, 79));
+
+    private static readonly Brush DefaultBrush = ResolveBrush(
+        "TextFillColorPrimaryBrush",
+        Color.FromArgb(255, 230, 230, 230));
 
     private readonly bool _standardErrorIsError;
+    private readonly string[] _continuation;
+    private bool _isExpanded;
 
     public LogLineViewModel(
         LogLine line,
@@ -37,12 +53,21 @@ public sealed class LogLineViewModel
         IsStandardError = line.Stream == LogStream.StandardError;
         _standardErrorIsError = treatStandardErrorAsError;
 
-        TraceId = TraceTokenSplitter.ExtractTraceId(line.Text);
+        TraceId = line.TraceId ?? TraceTokenSplitter.ExtractTraceId(line.Text);
         TraceUrl = TraceTokenSplitter.BuildTraceUrl(traceUiUrl, TraceId) ?? string.Empty;
 
-        // docker compose writes its normal progress to stderr, so only colour it red when
-        // a line actually looks like a failure.
-        IsError = HasErrorText(line.Text) || (_standardErrorIsError && IsStandardError);
+        var severity = line.EffectiveSeverity;
+        IsError = severity >= LogSeverity.Error;
+
+        // docker compose writes normal progress to stderr, so only colour stderr as a warning
+        // when the line carries a real warning or the service is not a container.
+        IsWarning = !IsError &&
+                    severity == LogSeverity.Warning &&
+                    (!IsStandardError || _standardErrorIsError || line.Severity == LogSeverity.Warning);
+
+        _continuation = line.Continuation is { Count: > 0 } continuation
+            ? continuation.Select(AnsiStripper.Strip).ToArray()
+            : Array.Empty<string>();
     }
 
     public DateTimeOffset Timestamp { get; }
@@ -64,27 +89,78 @@ public sealed class LogLineViewModel
 
     public bool IsError { get; }
 
+    public bool IsWarning { get; }
+
     public bool IsStandardError { get; }
+
+    public bool HasContinuation => _continuation.Length > 0;
+
+    /// <summary>"Show 12 lines" / "Hide 12 lines", also used as the button's accessible name.</summary>
+    public string ContinuationLabel
+    {
+        get
+        {
+            if (_continuation.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            var noun = _continuation.Length == 1 ? "line" : "lines";
+            return _isExpanded
+                ? $"Hide {_continuation.Length} {noun}"
+                : $"Show {_continuation.Length} {noun}";
+        }
+    }
+
+    public string ContinuationText => string.Join(Environment.NewLine, _continuation);
+
+    public Visibility ContinuationButtonVisibility =>
+        HasContinuation ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility ContinuationVisibility =>
+        HasContinuation && _isExpanded ? Visibility.Visible : Visibility.Collapsed;
 
     public Brush Foreground =>
         IsError ? ErrorBrush
-        : IsStandardError && _standardErrorIsError ? WarningBrush
+        : IsWarning ? WarningBrush
         : DefaultBrush;
 
-    private static bool HasErrorText(string text) =>
-        text.Contains("ERROR", StringComparison.Ordinal) ||
-        text.Contains("Exception", StringComparison.Ordinal) ||
-        text.Contains("Error response", StringComparison.OrdinalIgnoreCase) ||
-        text.Contains("failed", StringComparison.OrdinalIgnoreCase);
-
-    private static Brush ResolveDefaultBrush()
+    public void ToggleContinuation()
     {
-        if (Application.Current?.Resources.TryGetValue("TextFillColorPrimaryBrush", out var value) == true &&
+        if (!HasContinuation)
+        {
+            return;
+        }
+
+        _isExpanded = !_isExpanded;
+        OnPropertyChanged(nameof(ContinuationLabel), nameof(ContinuationVisibility));
+    }
+
+    /// <summary>The entry as plain text, with the (always visible in an export) continuation.</summary>
+    public string ToExportText()
+    {
+        if (_continuation.Length == 0)
+        {
+            return Text;
+        }
+
+        var builder = new StringBuilder(Text);
+        foreach (var line in _continuation)
+        {
+            builder.AppendLine().Append("    ").Append(line);
+        }
+
+        return builder.ToString();
+    }
+
+    private static Brush ResolveBrush(string resourceKey, Color fallback)
+    {
+        if (Application.Current?.Resources.TryGetValue(resourceKey, out var value) == true &&
             value is Brush brush)
         {
             return brush;
         }
 
-        return new SolidColorBrush(Color.FromArgb(255, 230, 230, 230));
+        return new SolidColorBrush(fallback);
     }
 }

@@ -57,7 +57,7 @@ public sealed class LogFileWriter : IDisposable
 
             entry.Writer.Write(localTimestamp.ToString("yyyy-MM-dd HH:mm:ss.fff"));
             entry.Writer.Write(line.Stream == Processes.LogStream.StandardError ? " [ERR] " : " [OUT] ");
-            entry.Writer.WriteLine(line.Text);
+            entry.Writer.WriteLine(line.RawText ?? line.Text);
         }
     }
 

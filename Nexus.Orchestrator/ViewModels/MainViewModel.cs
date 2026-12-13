@@ -44,6 +44,8 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     private string? _selectedProfile;
     private string? _pendingSelectionId;
     private string _filterText = string.Empty;
+    private LogSeverity _minimumLogSeverity;
+    private int _logLevelIndex;
     private string _statusMessage = "Loading configuration…";
     private string _configPath = string.Empty;
     private string _configIssueText = string.Empty;
@@ -297,6 +299,32 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Index of the minimum-log-level picker: 0 all, 1 info and above, 2 warnings and above,
+    /// 3 errors only. Filtering happens in the read model, never in the buffers.
+    /// </summary>
+    public int LogLevelIndex
+    {
+        get => _logLevelIndex;
+        set
+        {
+            if (!SetProperty(ref _logLevelIndex, value))
+            {
+                return;
+            }
+
+            _minimumLogSeverity = value switch
+            {
+                1 => LogSeverity.Information,
+                2 => LogSeverity.Warning,
+                3 => LogSeverity.Error,
+                _ => LogSeverity.Unknown
+            };
+
+            RefreshLogView();
+        }
+    }
+
     public string StatusMessage
     {
         get => _statusMessage;
@@ -374,9 +402,37 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
         return string.Join(
             Environment.NewLine,
-            _logs.GetSnapshot(service.Id).Select(line =>
-                $"{line.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss.fff} " +
-                $"{(line.Stream == LogStream.StandardError ? "[ERR]" : "[OUT]")} {line.Text}"));
+            _logs.GetSnapshot(service.Id).Select(FormatExportLine));
+    }
+
+    /// <summary>The log lines currently visible in the detail view (filters and all).</summary>
+    public string BuildVisibleLogExport() =>
+        string.Join(Environment.NewLine, Lines.Select(line => line.ToExportText()));
+
+    public void NotifyLogsCopied(int lineCount) =>
+        StatusMessage = lineCount switch
+        {
+            0 => "No log lines to copy.",
+            1 => "Copied 1 log line to the clipboard.",
+            _ => $"Copied {lineCount} log lines to the clipboard."
+        };
+
+    private static string FormatExportLine(LogLine line)
+    {
+        var builder = new System.Text.StringBuilder();
+        builder.Append(line.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff"))
+            .Append(line.Stream == LogStream.StandardError ? " [ERR] " : " [OUT] ")
+            .Append(line.RawText ?? line.Text);
+
+        if (line.Continuation is { Count: > 0 } continuation)
+        {
+            foreach (var entry in continuation)
+            {
+                builder.AppendLine().Append("    ").Append(entry);
+            }
+        }
+
+        return builder.ToString();
     }
 
     public void NotifyLogsExported(string filePath) => StatusMessage = $"Logs saved to {filePath}";
@@ -1324,6 +1380,11 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
     private bool MatchesFilter(LogLine line)
     {
+        if (line.EffectiveSeverity < _minimumLogSeverity)
+        {
+            return false;
+        }
+
         if (string.IsNullOrEmpty(_filterText))
         {
             return true;

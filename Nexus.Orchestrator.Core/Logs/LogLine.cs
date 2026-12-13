@@ -24,6 +24,12 @@ public sealed record LogLine(
     public IReadOnlyList<string>? Continuation { get; init; }
 
     /// <summary>
+    /// Original line text when the parser rewrote <see cref="Text"/> (structured JSON is
+    /// flattened to its message). Kept for file export and copy fidelity.
+    /// </summary>
+    public string? RawText { get; init; }
+
+    /// <summary>
     /// Severity usable for filtering: the parsed value when present, otherwise a cheap
     /// text heuristic that preserves the previous stderr-is-an-error behaviour.
     /// </summary>
