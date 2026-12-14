@@ -71,6 +71,11 @@ public sealed class TelemetryRowViewModel : ObservableObject
     /// <summary>Uptime from the latest snapshot.</summary>
     public TimeSpan? Uptime => _uptime;
 
+    /// <summary>Compact uptime text, for example "2h 14m".</summary>
+    public string UptimeText => _uptime is TimeSpan uptime && uptime > TimeSpan.Zero
+        ? TelemetryFormat.Uptime(uptime)
+        : "—";
+
     /// <summary>Last error from the latest snapshot.</summary>
     public string? LastError => _lastError;
 
@@ -124,6 +129,7 @@ public sealed class TelemetryRowViewModel : ObservableObject
             nameof(ThreadCount),
             nameof(HandleCount),
             nameof(Uptime),
+            nameof(UptimeText),
             nameof(LastError));
     }
 
@@ -153,6 +159,7 @@ public sealed class TelemetryRowViewModel : ObservableObject
             nameof(ThreadCount),
             nameof(HandleCount),
             nameof(Uptime),
+            nameof(UptimeText),
             nameof(LastError));
     }
 

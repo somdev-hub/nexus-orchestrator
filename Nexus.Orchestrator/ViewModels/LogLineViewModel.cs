@@ -37,8 +37,10 @@ public sealed class LogLineViewModel : ObservableObject
         bool treatStandardErrorAsError = true,
         string? highlight = null,
         string? traceUiUrl = null,
-        bool showTimestamps = false)
+        bool showTimestamps = false,
+        int colorSlot = 0)
     {
+        ColorSlot = colorSlot;
         Timestamp = line.Timestamp.ToLocalTime();
         ServiceId = line.ServiceId;
         Text = showTimestamps
@@ -72,7 +74,12 @@ public sealed class LogLineViewModel : ObservableObject
 
     public DateTimeOffset Timestamp { get; }
 
+    public string TimestampText => Timestamp.ToString("HH:mm:ss");
+
     public string ServiceId { get; }
+
+    /// <summary>Stable identity palette slot for the service tag.</summary>
+    public int ColorSlot { get; }
 
     public string Text { get; }
 

@@ -9,15 +9,29 @@
 	d:DesignHeight="200"
 	d:DesignWidth="400">
 
-	<lc:CartesianChart
-		x:Name="Chart"
-		Series="{x:Bind ViewModel.Series, Mode=OneWay}"
-		XAxes="{x:Bind ViewModel.XAxes, Mode=OneWay}"
-		YAxes="{x:Bind ViewModel.YAxes, Mode=OneWay}"
-		DrawMargin="{x:Bind ViewModel.DrawMargin, Mode=OneWay}"
-		Margin="{x:Bind ViewModel.Margin, Mode=OneWay}"
-		Tooltip="{x:Bind ViewModel.Tooltip, Mode=OneWay}"
-		AnimationsSpeed="{x:Bind ViewModel.AnimationsSpeed, Mode=OneWay}"
-		AutomationProperties.Name="{x:Bind ViewModel.AutomationName, Mode=OneWay}"/>
+	<Grid>
+		<lc:CartesianChart
+			x:Name="Chart"
+			Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+			Series="{x:Bind ViewModel.Series, Mode=OneWay}"
+			XAxes="{x:Bind ViewModel.XAxes, Mode=OneWay}"
+			YAxes="{x:Bind ViewModel.YAxes, Mode=OneWay}"
+			Margin="{x:Bind ViewModel.Margin, Mode=OneWay}"
+			Tooltip="{x:Bind ViewModel.Tooltip, Mode=OneWay}"
+			AnimationsSpeed="{x:Bind ViewModel.AnimationsSpeed, Mode=OneWay}"
+			AutomationProperties.Name="{x:Bind ViewModel.AutomationName, Mode=OneWay}"/>
+
+		<TextBlock
+			Margin="48,0,8,0"
+			HorizontalAlignment="Center"
+			VerticalAlignment="Center"
+			Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+			IsHitTestVisible="False"
+			Style="{StaticResource CaptionTextBlockStyle}"
+			Text="{x:Bind ViewModel.EmptyMessage, Mode=OneWay}"
+			TextAlignment="Center"
+			TextWrapping="Wrap"
+			Visibility="{x:Bind ViewModel.EmptyVisibility, Mode=OneWay}"/>
+	</Grid>
 
 </UserControl>

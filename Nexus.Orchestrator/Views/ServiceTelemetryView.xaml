@@ -11,52 +11,63 @@
 	d:DesignHeight="700"
 	d:DesignWidth="1100">
 
-	<Grid RowDefinitions="Auto,Auto,Auto,*,Auto"
-			ColumnSpacing="16"
-			RowSpacing="16">
+	<ScrollViewer
+		x:Name="TelemetryScroll"
+		HorizontalScrollBarVisibility="Disabled"
+		HorizontalScrollMode="Disabled"
+		VerticalContentAlignment="Stretch"
+		VerticalScrollBarVisibility="Auto"
+		VerticalScrollMode="Auto">
 
-		<!--  Header  -->
-		<TextBlock
-			Grid.Row="0"
-			Style="{StaticResource TitleTextBlockStyle}"
-			Text="Service Telemetry"/>
-		<TextBlock
-			Grid.Row="1"
-			Style="{StaticResource BodyTextBlockStyle}"
-			Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-			Text="Detailed metrics for a single service. Select a service from the dropdown."/>
-
-		<!--  Service selector + KPI cards  -->
 		<Grid
-			Grid.Row="2"
-			ColumnDefinitions="Auto,*"
-			ColumnSpacing="16">
+			x:Name="ContentRoot"
+			RowDefinitions="Auto,Auto,*,Auto"
+			RowSpacing="12">
 
-			<!--  Service selector  -->
-			<StackPanel
-				Spacing="12"
-				Width="260">
-				<TextBlock
-					Style="{StaticResource BodyStrongTextBlockStyle}"
-					Text="Service"/>
-				<ComboBox
-					x:Name="ServiceCombo"
-					DisplayMemberPath="Name"
-					ItemsSource="{x:Bind ViewModel.TelemetryRows, Mode=OneWay}"
-					SelectedItem="{x:Bind ViewModel.SelectedTelemetryService, Mode=TwoWay}"/>
-				<TextBlock
-					Style="{StaticResource CaptionTextBlockStyle}"
-					TextWrapping="Wrap">
-                    <Run Text="Selected: "/>
-                    <Run Text="{x:Bind ViewModel.SelectedTelemetryServiceId, Mode=OneWay}"/>
-				</TextBlock>
-			</StackPanel>
+			<!--  Header + service selector  -->
+			<Grid
+				Grid.Row="0"
+				ColumnDefinitions="*,Auto"
+				ColumnSpacing="24">
+				<StackPanel Spacing="4">
+					<TextBlock
+						Style="{StaticResource TitleTextBlockStyle}"
+						Text="Service Telemetry"/>
+					<TextBlock
+						Style="{StaticResource BodyTextBlockStyle}"
+						Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+						Text="Detailed metrics for a single service. Select a service from the dropdown."/>
+				</StackPanel>
+
+				<StackPanel
+					Grid.Column="1"
+					Width="320"
+					VerticalAlignment="Center"
+					Spacing="4">
+					<TextBlock
+						Style="{StaticResource BodyStrongTextBlockStyle}"
+						Text="Service"/>
+					<ComboBox
+						x:Name="ServiceCombo"
+						HorizontalAlignment="Stretch"
+						DisplayMemberPath="Name"
+						PlaceholderText="Select a service"
+						ItemsSource="{x:Bind ViewModel.TelemetryRows, Mode=OneWay}"
+						SelectedItem="{x:Bind ViewModel.SelectedTelemetryService, Mode=TwoWay}"/>
+					<TextBlock
+						Style="{StaticResource CaptionTextBlockStyle}"
+						TextWrapping="Wrap">
+						<Run Text="Selected: "/>
+						<Run Text="{x:Bind ViewModel.SelectedTelemetryService.Name, Mode=OneWay, TargetNullValue=—}"/>
+					</TextBlock>
+				</StackPanel>
+			</Grid>
 
 			<!--  Metric cards  -->
 			<Grid
+				Grid.Row="1"
 				ColumnDefinitions="*,*,*"
-				ColumnSpacing="12"
-				RowSpacing="12">
+				ColumnSpacing="12">
 				<charts:MetricCard
 					Grid.Column="0"
 					Glyph="&#xE71E;"
@@ -73,197 +84,236 @@
 					Grid.Column="2"
 					Glyph="&#xE74E;"
 					Value="{x:Bind RequestRateValue, Mode=OneWay}"
-					Label="Req/s"
-					Subtitle="Request rate"/>
+					Label="Requests/sec"
+					Subtitle="Current request rate"/>
 			</Grid>
-		</Grid>
 
-		<!--  Charts column  -->
-		<Grid
-			Grid.Row="3"
-			ColumnDefinitions="*,*"
-			ColumnSpacing="16"
-			RowSpacing="16">
-
-			<!--  CPU chart card  -->
-			<Border
-				Grid.Column="0"
-				Grid.Row="0"
-				Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-				BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-				BorderThickness="1"
-				CornerRadius="{ThemeResource ControlCornerRadius}"
-				Padding="16"
-				AutomationProperties.Name="CPU usage chart">
-
-				<Grid RowDefinitions="Auto,*">
-					<TextBlock
-						Style="{StaticResource BodyStrongTextBlockStyle}"
-						Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-						Text="CPU %"/>
-					<charts:TelemetryChart
-						Grid.Row="1"
-						x:Name="CpuChart"
-						MetricLabel="CPU %"
-						IsPercent="True"
-						UnitLabel="%"
-						Margin="0,8,0,0"/>
-				</Grid>
-			</Border>
-
-			<!--  Memory chart card  -->
-			<Border
-				Grid.Column="1"
-				Grid.Row="0"
-				Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-				BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-				BorderThickness="1"
-				CornerRadius="{ThemeResource ControlCornerRadius}"
-				Padding="16"
-				AutomationProperties.Name="Memory usage chart">
-
-				<Grid RowDefinitions="Auto,*">
-					<TextBlock
-						Style="{StaticResource BodyStrongTextBlockStyle}"
-						Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-						Text="Memory MB"/>
-					<charts:TelemetryChart
-						Grid.Row="1"
-						x:Name="MemoryChart"
-						MetricLabel="Memory MB"
-						IsPercent="False"
-						UnitLabel=" MB"
-						Margin="0,8,0,0"/>
-				</Grid>
-			</Border>
-
-			<!--  Request rate chart card  -->
-			<Border
-				Grid.Column="0"
-				Grid.Row="1"
-				Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-				BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-				BorderThickness="1"
-				CornerRadius="{ThemeResource ControlCornerRadius}"
-				Padding="16"
-				AutomationProperties.Name="Request rate chart">
-
-				<Grid RowDefinitions="Auto,*">
-					<TextBlock
-						Style="{StaticResource BodyStrongTextBlockStyle}"
-						Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-						Text="Req/s"/>
-					<charts:TelemetryChart
-						Grid.Row="1"
-						x:Name="RequestRateChart"
-						MetricLabel="Req/s"
-						IsPercent="False"
-						UnitLabel=" req/s"
-						Margin="0,8,0,0"/>
-				</Grid>
-			</Border>
-
-			<!--  p95 chart card  -->
-			<Border
-				Grid.Column="1"
-				Grid.Row="1"
-				Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-				BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-				BorderThickness="1"
-				CornerRadius="{ThemeResource ControlCornerRadius}"
-				Padding="16"
-				AutomationProperties.Name="p95 latency chart">
-
-				<Grid RowDefinitions="Auto,*">
-					<TextBlock
-						Style="{StaticResource BodyStrongTextBlockStyle}"
-						Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-						Text="p95 ms"/>
-					<charts:TelemetryChart
-						Grid.Row="1"
-						x:Name="P95Chart"
-						MetricLabel="p95 ms"
-						IsPercent="False"
-						UnitLabel=" ms"
-						Margin="0,8,0,0"/>
-				</Grid>
-			</Border>
-
-			<!--  Heap chart card  -->
-			<Border
-				Grid.Column="0"
+			<!--  Independent chart panels  -->
+			<Grid
 				Grid.Row="2"
-				Grid.ColumnSpan="2"
+				ColumnDefinitions="*,*,*,*,*,*"
+				RowDefinitions="*,*"
+				ColumnSpacing="12"
+				RowSpacing="12">
+
+				<!--  CPU chart card  -->
+				<Border
+					Grid.Row="0"
+					Grid.Column="0"
+					Grid.ColumnSpan="2"
+					Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+					BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+					BorderThickness="1"
+					CornerRadius="{ThemeResource ControlCornerRadius}"
+					Padding="12"
+					AutomationProperties.Name="CPU usage chart">
+
+					<Grid RowDefinitions="Auto,*">
+						<TextBlock
+							Style="{StaticResource BodyStrongTextBlockStyle}"
+							Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+							Text="CPU %"/>
+						<charts:TelemetryChart
+							Grid.Row="1"
+							x:Name="CpuChart"
+							AutomationName="Service CPU usage chart"
+							EmptyMessage="No CPU samples for this service yet"
+							Format="0.#"
+							IsPercent="True"
+							MetricLabel="CPU %"
+							UnitLabel="%"
+							Margin="0,4,0,0"/>
+					</Grid>
+				</Border>
+
+				<!--  Memory chart card  -->
+				<Border
+					Grid.Row="0"
+					Grid.Column="2"
+					Grid.ColumnSpan="2"
+					Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+					BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+					BorderThickness="1"
+					CornerRadius="{ThemeResource ControlCornerRadius}"
+					Padding="12"
+					AutomationProperties.Name="Memory usage chart">
+
+					<Grid RowDefinitions="Auto,*">
+						<TextBlock
+							Style="{StaticResource BodyStrongTextBlockStyle}"
+							Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+							Text="Memory MB"/>
+						<charts:TelemetryChart
+							Grid.Row="1"
+							x:Name="MemoryChart"
+							AutomationName="Service memory usage chart"
+							EmptyMessage="No memory samples for this service yet"
+							Format="0.#"
+							IsPercent="False"
+							MetricLabel="Memory MB"
+							UnitLabel=" MB"
+							Margin="0,4,0,0"/>
+					</Grid>
+				</Border>
+
+				<!--  Request rate chart card  -->
+				<Border
+					Grid.Row="0"
+					Grid.Column="4"
+					Grid.ColumnSpan="2"
+					Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+					BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+					BorderThickness="1"
+					CornerRadius="{ThemeResource ControlCornerRadius}"
+					Padding="12"
+					AutomationProperties.Name="Request rate chart">
+
+					<Grid RowDefinitions="Auto,*">
+						<TextBlock
+							Style="{StaticResource BodyStrongTextBlockStyle}"
+							Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+							Text="Requests/sec"/>
+						<charts:TelemetryChart
+							Grid.Row="1"
+							x:Name="RequestRateChart"
+							AutomationName="Service request rate chart"
+							EmptyMessage="No request rate data for this service"
+							Format="0.##"
+							IsPercent="False"
+							MetricLabel="Requests/sec"
+							UnitLabel=" req/s"
+							Margin="0,4,0,0"/>
+					</Grid>
+				</Border>
+
+				<!--  p95 chart card  -->
+				<Border
+					Grid.Row="1"
+					Grid.Column="0"
+					Grid.ColumnSpan="3"
+					Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+					BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+					BorderThickness="1"
+					CornerRadius="{ThemeResource ControlCornerRadius}"
+					Padding="12"
+					AutomationProperties.Name="p95 latency chart">
+
+					<Grid RowDefinitions="Auto,*">
+						<TextBlock
+							Style="{StaticResource BodyStrongTextBlockStyle}"
+							Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+							Text="p95 latency (ms)"/>
+						<charts:TelemetryChart
+							Grid.Row="1"
+							x:Name="P95Chart"
+							AutomationName="Service p95 latency chart"
+							EmptyMessage="No p95 latency data for this service"
+							Format="0.#"
+							IsPercent="False"
+							MetricLabel="p95 ms"
+							UnitLabel=" ms"
+							Margin="0,4,0,0"/>
+					</Grid>
+				</Border>
+
+				<!--  Heap chart card  -->
+				<Border
+					Grid.Row="1"
+					Grid.Column="3"
+					Grid.ColumnSpan="3"
+					Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+					BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+					BorderThickness="1"
+					CornerRadius="{ThemeResource ControlCornerRadius}"
+					Padding="12"
+					AutomationProperties.Name="Heap usage chart">
+
+					<Grid RowDefinitions="Auto,*">
+						<TextBlock
+							Style="{StaticResource BodyStrongTextBlockStyle}"
+							Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+							Text="Heap MB"/>
+						<charts:TelemetryChart
+							Grid.Row="1"
+							x:Name="HeapChart"
+							AutomationName="Service heap usage chart"
+							EmptyMessage="No heap data for this service"
+							Format="0.#"
+							IsPercent="False"
+							MetricLabel="Heap MB"
+							UnitLabel=" MB"
+							Margin="0,4,0,0"/>
+					</Grid>
+				</Border>
+			</Grid>
+
+			<!--  Service info table  -->
+			<Border
+				Grid.Row="3"
+				Padding="16,12"
 				Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
 				BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
 				BorderThickness="1"
-				CornerRadius="{ThemeResource ControlCornerRadius}"
-				Padding="16"
-				AutomationProperties.Name="Heap usage chart">
-
-				<Grid RowDefinitions="Auto,*">
+				CornerRadius="{ThemeResource ControlCornerRadius}">
+				<Grid
+					ColumnDefinitions="Auto,Auto,Auto,Auto,*"
+					RowDefinitions="Auto,Auto"
+					ColumnSpacing="32"
+					RowSpacing="4">
 					<TextBlock
-						Style="{StaticResource BodyStrongTextBlockStyle}"
-						Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-						Text="Heap MB"/>
-					<charts:TelemetryChart
+						Style="{StaticResource CaptionTextBlockStyle}"
+						Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+						Text="Threads"/>
+					<TextBlock
+						Grid.Column="1"
+						Style="{StaticResource CaptionTextBlockStyle}"
+						Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+						Text="Handles"/>
+					<TextBlock
+						Grid.Column="2"
+						Style="{StaticResource CaptionTextBlockStyle}"
+						Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+						Text="Uptime"/>
+					<TextBlock
+						Grid.Column="3"
+						Style="{StaticResource CaptionTextBlockStyle}"
+						Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+						Text="Health"/>
+					<TextBlock
+						Grid.Column="4"
+						Style="{StaticResource CaptionTextBlockStyle}"
+						Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+						Text="Last error"/>
+
+					<TextBlock
 						Grid.Row="1"
-						x:Name="HeapChart"
-						MetricLabel="Heap MB"
-						IsPercent="False"
-						UnitLabel=" MB"
-						Margin="0,8,0,0"/>
+						Style="{StaticResource BodyTextBlockStyle}"
+						Text="{x:Bind ViewModel.SelectedTelemetryService.ThreadCount, Mode=OneWay, TargetNullValue=—}"/>
+					<TextBlock
+						Grid.Row="1"
+						Grid.Column="1"
+						Style="{StaticResource BodyTextBlockStyle}"
+						Text="{x:Bind ViewModel.SelectedTelemetryService.HandleCount, Mode=OneWay, TargetNullValue=—}"/>
+					<TextBlock
+						Grid.Row="1"
+						Grid.Column="2"
+						Style="{StaticResource BodyTextBlockStyle}"
+						Text="{x:Bind ViewModel.SelectedTelemetryService.UptimeText, Mode=OneWay, TargetNullValue=—}"/>
+					<TextBlock
+						Grid.Row="1"
+						Grid.Column="3"
+						Style="{StaticResource BodyTextBlockStyle}"
+						Text="{x:Bind ViewModel.SelectedTelemetryService.HealthText, Mode=OneWay, TargetNullValue=—}"
+						Foreground="{x:Bind ViewModel.SelectedTelemetryService.HealthBrush, Mode=OneWay}"/>
+					<TextBlock
+						Grid.Row="1"
+						Grid.Column="4"
+						Style="{StaticResource BodyTextBlockStyle}"
+						Text="{x:Bind ViewModel.SelectedTelemetryService.LastError, Mode=OneWay, TargetNullValue=—}"
+						TextWrapping="Wrap"/>
 				</Grid>
 			</Border>
+
 		</Grid>
-
-		<!--  Process info table  -->
-		<Border
-			Grid.Row="4"
-			Padding="12,8"
-			Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-			BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-			BorderThickness="1"
-			CornerRadius="{ThemeResource ControlCornerRadius}">
-			<Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*"
-					ColumnSpacing="24">
-				<TextBlock
-					Style="{StaticResource BodyStrongTextBlockStyle}"
-					Text="Threads"/>
-				<TextBlock
-					Grid.Column="1"
-					Style="{StaticResource BodyStrongTextBlockStyle}"
-					Text="Handles"/>
-				<TextBlock
-					Grid.Column="2"
-					Style="{StaticResource BodyStrongTextBlockStyle}"
-					Text="Uptime"/>
-				<TextBlock
-					Grid.Column="3"
-					Style="{StaticResource BodyStrongTextBlockStyle}"
-					Text="Health"/>
-				<TextBlock
-					Grid.Column="4"
-					Style="{StaticResource BodyStrongTextBlockStyle}"
-					Text="Last error"/>
-				<TextBlock
-					Text="{x:Bind ViewModel.SelectedTelemetryService.ThreadCount, Mode=OneWay, TargetNullValue=—}"/>
-				<TextBlock
-					Grid.Column="1"
-					Text="{x:Bind ViewModel.SelectedTelemetryService.HandleCount, Mode=OneWay, TargetNullValue=—}"/>
-				<TextBlock
-					Grid.Column="2"
-					Text="{x:Bind ViewModel.SelectedTelemetryService.Uptime, Mode=OneWay, TargetNullValue=—}"/>
-				<TextBlock
-					Grid.Column="3"
-					Text="{x:Bind ViewModel.SelectedTelemetryService.HealthText, Mode=OneWay}"
-					Foreground="{x:Bind ViewModel.SelectedTelemetryService.HealthBrush, Mode=OneWay}"/>
-				<TextBlock
-					Grid.Column="4"
-					Text="{x:Bind ViewModel.SelectedTelemetryService.LastError, Mode=OneWay, TargetNullValue=—}"
-					TextWrapping="Wrap"/>
-			</Grid>
-		</Border>
-
-	</Grid>
+	</ScrollViewer>
 </UserControl>

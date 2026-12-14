@@ -1,12 +1,12 @@
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
-using System.Linq;
 using System.Windows.Input;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using Nexus.Orchestrator.Charts;
 using Nexus.Orchestrator.Core.Configuration;
 using Nexus.Orchestrator.Core.Docker;
 using Nexus.Orchestrator.Core.Logs;
@@ -23,13 +23,17 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 {
     private const int MaxUiLogLines = 3000;
     private const int MaxConsolePaneLines = 250;
+    private const int MaxDashboardLogLines = 4000;
 
     private readonly DispatcherQueue _dispatcher;
     private readonly ConcurrentQueue<LogLine> _pendingLines = new();
+    private readonly ConcurrentQueue<LogLine> _pendingDashboardLines = new();
     private readonly DispatcherTimer _logTimer;
+    private readonly DispatcherTimer _dockerStateTimer;
     private readonly List<Action> _commandRaisers = new();
     private readonly Dictionary<string, ConsolePaneViewModel> _consolesById =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _logVisibleServices = new(StringComparer.OrdinalIgnoreCase);
     private readonly ISettingsStore? _settings;
     private readonly ServiceColorAllocator? _colors;
     private readonly ILogger<MainViewModel>? _log;
@@ -56,6 +60,14 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     private int _telemetryTab;
     private bool _isServiceDetailOpen;
     private bool _bulkSelection;
+    private ServiceRailItemViewModel? _selectedRail;
+    private bool _isDashboardLogPaused;
+    private bool _isDashboardWordWrapEnabled = true;
+    private bool _isDashboardAutoScrollEnabled = true;
+    private string _dockerConnectionText = "Docker state unknown";
+    private Geometry? _selectedSparkline;
+    private readonly DispatcherTimer _statusMessageClearTimer;
+    private readonly DispatcherTimer _splitNoticeTimer;
     private readonly TelemetryHistoryStore _telemetryHistoryStore = new();
 
     public MainViewModel(
@@ -139,8 +151,65 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         ClearLogsCommand = CreateCommand(ClearSelectedLogs, () => SelectedService is not null && Lines.Count > 0);
         OpenJaegerCommand = CreateCommand(OpenJaeger, () => HasTraceUi);
 
+        OpenCommandPaletteCommand = CreateCommand(
+            () => CommandPaletteRequested?.Invoke(this, EventArgs.Empty),
+            () => true);
+
+        ToggleDashboardPauseCommand = CreateCommand(
+            () => IsDashboardLogPaused = !IsDashboardLogPaused,
+            () => true);
+
+        ToggleDashboardWordWrapCommand = CreateCommand(
+            () => IsDashboardWordWrapEnabled = !IsDashboardWordWrapEnabled,
+            () => true);
+
+        ClearDashboardLogsCommand = CreateCommand(
+            ClearDashboardLogs,
+            () => DashboardLines.Count > 0);
+
+        ShowDashboardErrorsOnlyCommand = CreateCommand(
+            () =>
+            {
+                LogLevelIndex = 3;
+                RefreshDashboardLogs();
+            },
+            () => !IsBusy);
+
+        OpenSelectedServiceUrlCommand = CreateCommand(
+            OpenSelectedServiceUrl,
+            () => HasSelectedServiceUrl);
+
+        ShowAttentionErrorCommand = CreateCommand(
+            ShowPrimaryAttentionError,
+            () => PrimaryAttention is not null);
+
+        RestartAttentionServiceCommand = CreateAsyncCommand(
+            RestartPrimaryAttentionServiceAsync,
+            () => PrimaryAttention is not null && !IsBusy);
+
         _logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
-        _logTimer.Tick += (_, _) => DrainPendingLines();
+        _logTimer.Tick += (_, _) =>
+        {
+            DrainPendingLines();
+            DrainDashboardPendingLines();
+        };
+
+        _dockerStateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _dockerStateTimer.Tick += async (_, _) => await RefreshDockerConnectionStateAsync();
+        _ = RefreshDockerConnectionStateAsync();
+
+        _statusMessageClearTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _statusMessageClearTimer.Tick += (_, _) =>
+        {
+            _statusMessageClearTimer.Stop();
+            if (!string.IsNullOrWhiteSpace(StatusMessage))
+            {
+                StatusMessage = "Ready.";
+            }
+        };
+
+        _splitNoticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _splitNoticeTimer.Tick += (_, _) => HideSplitModeNotice();
     }
 
     public ObservableCollection<ServiceItemViewModel> Services { get; } = new();
@@ -157,6 +226,15 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>One row per service on the Telemetry page.</summary>
     public ObservableCollection<TelemetryRowViewModel> TelemetryRows { get; } = new();
+
+    /// <summary>Grouped service rail rows on the Dashboard. Order matches the rail design.</summary>
+    public ObservableCollection<ServiceRailGroupViewModel> RailGroups { get; } = new();
+
+    /// <summary>Merged, timestamp-ordered log lines for the visible services in Combined mode.</summary>
+    public ObservableCollection<LogLineViewModel> DashboardLines { get; } = new();
+
+    /// <summary>Failed/unhealthy/dependency-blocked services surfaced by the attention banner.</summary>
+    public ObservableCollection<AttentionItemViewModel> AttentionItems { get; } = new();
 
     /// <summary>Rolling history store for telemetry snapshots, used by the charts.</summary>
     public TelemetryHistoryStore TelemetryHistoryStore => _telemetryHistoryStore;
@@ -187,7 +265,14 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Number of services currently reporting healthy (UP).</summary>
     public int HealthyServices => TelemetryRows.Count(row => row.HealthText == "UP");
 
+    /// <summary>Number of services currently reporting unhealthy (not UP).</summary>
     public int UnhealthyServices => TelemetryRows.Count(row => row.HealthText != "UP");
+
+    /// <summary>Number of services needing attention (degraded or down).</summary>
+    public int NeedAttentionServices => TelemetryRows.Count(row => row.HealthText is "DEGRADED" or "DOWN");
+
+    /// <summary>Number of services that are stopped or failed.</summary>
+    public int StoppedServices => Services.Count(service => service.Status is ServiceStatus.Stopped or ServiceStatus.Failed);
 
     /// <summary>Full log of the service opened from the Services tab.</summary>
     public ObservableCollection<LogLineViewModel> Lines { get; } = new();
@@ -223,6 +308,25 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     public ICommand ClearLogsCommand { get; }
 
     public ICommand OpenJaegerCommand { get; }
+
+    public ICommand OpenCommandPaletteCommand { get; }
+
+    /// <summary>Raised when the view should show the command palette.</summary>
+    public event EventHandler? CommandPaletteRequested;
+
+    public ICommand ToggleDashboardPauseCommand { get; }
+
+    public ICommand ToggleDashboardWordWrapCommand { get; }
+
+    public ICommand ClearDashboardLogsCommand { get; }
+
+    public ICommand ShowDashboardErrorsOnlyCommand { get; }
+
+    public ICommand OpenSelectedServiceUrlCommand { get; }
+
+    public ICommand ShowAttentionErrorCommand { get; }
+
+    public ICommand RestartAttentionServiceCommand { get; }
 
     public ServiceItemViewModel? SelectedService
     {
@@ -328,7 +432,14 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     public string StatusMessage
     {
         get => _statusMessage;
-        private set => SetProperty(ref _statusMessage, value);
+        private set
+        {
+            if (SetProperty(ref _statusMessage, value))
+            {
+                _statusMessageClearTimer.Stop();
+                _statusMessageClearTimer.Start();
+            }
+        }
     }
 
     public string SummaryText
@@ -368,6 +479,199 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
     public bool IsConsoleEmpty => Consoles.Count == 0;
 
+    public bool HasDashboardLogLines => DashboardLines.Count > 0;
+
+    public bool IsDashboardLogEmpty => DashboardLines.Count == 0;
+
+    public bool IsDashboardLogPaused
+    {
+        get => _isDashboardLogPaused;
+        private set
+        {
+            if (SetProperty(ref _isDashboardLogPaused, value))
+            {
+                OnPropertyChanged(nameof(DashboardPauseLabel));
+            }
+        }
+    }
+
+    public string DashboardPauseLabel => _isDashboardLogPaused ? "Resume" : "Pause";
+
+    public bool IsDashboardWordWrapEnabled
+    {
+        get => _isDashboardWordWrapEnabled;
+        set => SetProperty(ref _isDashboardWordWrapEnabled, value);
+    }
+
+    public bool IsDashboardAutoScrollEnabled
+    {
+        get => _isDashboardAutoScrollEnabled;
+        set
+        {
+            if (SetProperty(ref _isDashboardAutoScrollEnabled, value))
+            {
+                OnPropertyChanged(nameof(DashboardAutoScrollText));
+            }
+        }
+    }
+
+    private void NotifyDashboardStatusProperties()
+    {
+        OnPropertyChanged(
+            nameof(ShownServicesText),
+            nameof(DashboardLineCountText),
+            nameof(DashboardAutoScrollText));
+    }
+
+    public ServiceRailItemViewModel? SelectedRail
+    {
+        get => _selectedRail;
+        private set
+        {
+            if (SetProperty(ref _selectedRail, value))
+            {
+                OnPropertyChanged(
+                    nameof(SelectedServiceUrl),
+                    nameof(HasSelectedServiceUrl),
+                    nameof(SelectedServicePort),
+                    nameof(SelectedSparkline),
+                    nameof(HasSelectedSparkline));
+            }
+        }
+    }
+
+    public string? SelectedRailSummary => SelectedRail?.StatusText;
+
+    public AttentionItemViewModel? PrimaryAttention => AttentionItems.FirstOrDefault();
+
+    public bool HasAttentionItems => AttentionItems.Count > 0;
+
+    public bool HasErrorAttention => PrimaryAttention?.IsError == true;
+
+    public bool HasWarningAttention => AttentionItems.Count > 0 && !(PrimaryAttention?.IsError ?? false);
+
+    public string AttentionOverflowText
+    {
+        get
+        {
+            var extra = AttentionItems.Count - 1;
+            return extra > 0 ? $"+{extra} more" : string.Empty;
+        }
+    }
+
+    public string? SelectedServiceUrl
+    {
+        get
+        {
+            var definition = SelectedRail?.Service.Definition;
+            if (definition is null)
+            {
+                return null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(definition.OpenUrl))
+            {
+                return definition.OpenUrl;
+            }
+
+            return definition.Ports.Count > 0
+                ? $"http://localhost:{definition.Ports[0]}"
+                : null;
+        }
+    }
+
+    public bool HasSelectedServiceUrl => !string.IsNullOrWhiteSpace(SelectedServiceUrl);
+
+    public string SelectedServicePort =>
+        SelectedRail?.Service.Definition.Ports.Count > 0
+            ? $":{SelectedRail.Service.Definition.Ports[0]}"
+            : string.Empty;
+
+    public Geometry? SelectedSparkline => _selectedSparkline;
+
+    public bool HasSelectedSparkline => _selectedSparkline is not null;
+
+    public string DockerConnectionText
+    {
+        get => _dockerConnectionText;
+        private set
+        {
+            if (SetProperty(ref _dockerConnectionText, value))
+            {
+                OnPropertyChanged(nameof(IsDockerConnected));
+            }
+        }
+    }
+
+    public bool IsDockerConnected => string.Equals(_dockerConnectionText, "Docker connected", StringComparison.OrdinalIgnoreCase);
+
+    public string ProjectName => ActiveWorkspace?.Name ?? "No workspace";
+
+    public string ShownServicesText =>
+        $"{_logVisibleServices.Count} of {Services.Count} services shown";
+
+    public string DashboardLineCountText => $"{DashboardLines.Count:N0} lines";
+
+    public string DashboardAutoScrollText =>
+        _isDashboardAutoScrollEnabled ? "auto-scroll on" : "auto-scroll off";
+
+    public string DashboardLogMode { get; private set; } = "Combined";
+
+    public string SplitModeNotice { get; private set; } = string.Empty;
+
+    public bool IsSplitModeNoticeOpen
+    {
+        get => !string.IsNullOrWhiteSpace(SplitModeNotice);
+        set
+        {
+            if (!value)
+            {
+                HideSplitModeNotice();
+            }
+        }
+    }
+
+    public void SetDashboardLogMode(string mode)
+    {
+        if (string.Equals(mode, "Split", StringComparison.OrdinalIgnoreCase))
+        {
+            ShowSplitModeNotice();
+            SetDashboardLogMode("Combined");
+            return;
+        }
+
+        if (!string.Equals(DashboardLogMode, mode, StringComparison.OrdinalIgnoreCase))
+        {
+            DashboardLogMode = mode;
+            OnPropertyChanged(nameof(DashboardLogMode));
+        }
+
+        RefreshDashboardLogs();
+    }
+
+    public void ShowSplitModeNotice()
+    {
+        SplitModeNotice = "Split view arrives in Phase 5.";
+        OnPropertyChanged(nameof(SplitModeNotice));
+        OnPropertyChanged(nameof(IsSplitModeNoticeOpen));
+        _splitNoticeTimer.Stop();
+        _splitNoticeTimer.Start();
+    }
+
+    public void HideSplitModeNotice()
+    {
+        _splitNoticeTimer.Stop();
+
+        if (string.IsNullOrEmpty(SplitModeNotice))
+        {
+            return;
+        }
+
+        SplitModeNotice = string.Empty;
+        OnPropertyChanged(nameof(SplitModeNotice));
+        OnPropertyChanged(nameof(IsSplitModeNoticeOpen));
+    }
+
     public bool CanStartSelected => !IsBusy && SelectedService is { CanStart: true };
 
     public bool CanStopSelected => !IsBusy && SelectedService is { CanStop: true };
@@ -393,9 +697,13 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     /// <summary>Formats the retained log history for the selected service as a downloadable log file.</summary>
-    public string BuildSelectedServiceLogExport()
+    public string BuildSelectedServiceLogExport() =>
+        SelectedService is { } service ? BuildServiceLogExport(service) : string.Empty;
+
+    /// <summary>Formats the retained log history for one specific service as a downloadable log file.</summary>
+    public string BuildServiceLogExport(ServiceItemViewModel service)
     {
-        if (_logs is null || SelectedService is not { } service)
+        if (_logs is null)
         {
             return string.Empty;
         }
@@ -436,6 +744,9 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     public void NotifyLogsExported(string filePath) => StatusMessage = $"Logs saved to {filePath}";
+
+    public void NotifyNoLogsToExport(string serviceName) =>
+        StatusMessage = $"No logs to download for {serviceName} yet.";
 
     /// <summary>Tab-separated snapshot for the Telemetry page "Copy metrics" action.</summary>
     public string BuildTelemetryReport()
@@ -595,9 +906,17 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         Profiles.Clear();
         Workspaces.Clear();
         TelemetryRows.Clear();
+        RailGroups.Clear();
+        DashboardLines.Clear();
+        AttentionItems.Clear();
         _consolesById.Clear();
+        _logVisibleServices.Clear();
 
         while (_pendingLines.TryDequeue(out _))
+        {
+        }
+
+        while (_pendingDashboardLines.TryDequeue(out _))
         {
         }
 
@@ -612,6 +931,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
         OnPropertyChanged(
             nameof(ActiveWorkspace),
+            nameof(ProjectName),
             nameof(WorkspaceDetail),
             nameof(HasWorkspaces),
             nameof(EmptyStateTitle),
@@ -633,6 +953,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         BuildServiceGroups();
+        BuildRailGroups();
         OnPropertyChanged(nameof(IsServiceListEmpty));
 
         foreach (var profile in _config.Profiles.Keys.OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
@@ -646,6 +967,21 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
         // Assign stable identity colors once per catalog; persisted and reused across runs.
         _colors?.EnsureSlots(Services.Select(service => service.Id));
+
+        var persistedVisible = _settings?.Current.VisibleServices;
+        if (persistedVisible is { Count: > 0 })
+        {
+            _logVisibleServices.UnionWith(persistedVisible);
+        }
+
+        // A first run, a new workspace, or a newly added service is visible by default.
+        if (_logVisibleServices.Count == 0)
+        {
+            foreach (var service in Services)
+            {
+                _logVisibleServices.Add(service.Id);
+            }
+        }
 
         try
         {
@@ -669,6 +1005,11 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         _engine.TelemetryUpdated += OnTelemetryUpdated;
         _logs.BatchReady += OnBatchReady;
 
+        EnsureRailSelection();
+        RefreshDashboardLogs();
+        UpdateAttention();
+        UpdateSparkline();
+
         foreach (var snapshot in _engine.GetSnapshots())
         {
             ApplySnapshot(snapshot);
@@ -688,6 +1029,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
         ConfigIssueText = string.Empty;
         _logTimer.Start();
+        _dockerStateTimer.Start();
         RefreshSummary();
         SyncConsoles();
         StatusMessage = _activeWorkspace is null
@@ -699,6 +1041,9 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     private async Task DisposeEngineAsync()
     {
         _logTimer.Stop();
+        _dockerStateTimer.Stop();
+        _statusMessageClearTimer.Stop();
+        _splitNoticeTimer.Stop();
 
         if (_logs is not null)
         {
@@ -762,6 +1107,58 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         SelectSection(1);
         OpenServiceDetail(service);
     }
+
+    /// <summary>
+    /// Starts one specific service (sidebar context menu) through the same engine path as
+    /// <see cref="StartCommand"/>, without changing the current selection.
+    /// </summary>
+    public Task StartServiceAsync(ServiceItemViewModel service)
+    {
+        if (!CanRunLifecycle(service) || !service.CanStart)
+        {
+            return Task.CompletedTask;
+        }
+
+        return RunAsync($"Starting {service.Name}…", () => _engine!.StartAsync(service.Id));
+    }
+
+    /// <summary>Stops one specific service, reusing the same engine path as <see cref="StopCommand"/>.</summary>
+    public Task StopServiceAsync(ServiceItemViewModel service)
+    {
+        if (!CanRunLifecycle(service) || !service.CanStop)
+        {
+            return Task.CompletedTask;
+        }
+
+        return RunAsync($"Stopping {service.Name}…", () => _engine!.StopAsync(service.Id));
+    }
+
+    /// <summary>
+    /// Restarts one specific service, reusing the same engine path (and fresh-log behavior) as
+    /// <see cref="RestartCommand"/>.
+    /// </summary>
+    public Task RestartServiceAsync(ServiceItemViewModel service)
+    {
+        if (!CanRunLifecycle(service) || !service.CanStop)
+        {
+            return Task.CompletedTask;
+        }
+
+        return RestartWithFreshLogsAsync(
+            $"Restarting {service.Name}…",
+            new[] { service.Id },
+            () => _engine!.RestartAsync(service.Id));
+    }
+
+    /// <summary>
+    /// A lifecycle call needs an initialized engine, an idle orchestrator, and a runnable
+    /// service that still belongs to the active workspace (endpoints are monitor-only).
+    /// </summary>
+    private bool CanRunLifecycle(ServiceItemViewModel service) =>
+        _engine is not null &&
+        !IsBusy &&
+        Services.Contains(service) &&
+        service.IsRunnable;
 
     public void SelectAllServices(bool selected)
     {
@@ -1170,6 +1567,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
                 _telemetryHistoryStore.Append(snapshot);
                 TelemetryHistoryStoreUpdated?.Invoke(this, EventArgs.Empty);
+                UpdateSparkline();
             });
     }
 
@@ -1192,7 +1590,357 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         foreach (var line in e.Lines)
         {
             _pendingLines.Enqueue(line);
+
+            if (_logVisibleServices.Count == 0 ||
+                _logVisibleServices.Contains(line.ServiceId))
+            {
+                _pendingDashboardLines.Enqueue(line);
+            }
         }
+    }
+
+    private void BuildRailGroups()
+    {
+        RailGroups.Clear();
+
+        var servicesById = Services.ToDictionary(service => service.Id, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var group in ServiceGrouping.Group(Services.Select(service => service.Definition)))
+        {
+            var rows = group.Services
+                .Select(definition => servicesById.TryGetValue(definition.Id, out var service)
+                    ? new ServiceRailItemViewModel(
+                        service,
+                        this,
+                        _logVisibleServices.Count == 0 || _logVisibleServices.Contains(definition.Id))
+                    : null)
+                .Where(row => row is not null)
+                .Select(row => row!);
+
+            RailGroups.Add(new ServiceRailGroupViewModel(group.Key, group.DisplayName, rows));
+        }
+    }
+
+    private void EnsureRailSelection()
+    {
+        if (SelectedRail is not null &&
+            RailGroups.SelectMany(group => group).Any(row => ReferenceEquals(row, SelectedRail)))
+        {
+            return;
+        }
+
+        var first = RailGroups.SelectMany(group => group).FirstOrDefault();
+        if (first is not null)
+        {
+            SelectRailItem(first);
+        }
+    }
+
+    internal void SelectRailItem(ServiceRailItemViewModel item)
+    {
+        if (item is null)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(SelectedRail, item))
+        {
+            if (!item.IsSelected)
+            {
+                item.IsSelected = true;
+            }
+
+            return;
+        }
+
+        foreach (var row in RailGroups.SelectMany(group => group).Where(row => row.IsSelected))
+        {
+            row.IsSelected = false;
+        }
+
+        SelectedRail = item;
+
+        if (!item.IsSelected)
+        {
+            item.IsSelected = true;
+        }
+
+        _engine?.Telemetry.SetFocus(item.Id);
+        RefreshDashboardLogs();
+        UpdateSparkline();
+    }
+
+    internal void OnServiceLogVisibilityChanged(string serviceId, bool isVisible)
+    {
+        if (isVisible)
+        {
+            _logVisibleServices.Add(serviceId);
+        }
+        else
+        {
+            _logVisibleServices.Remove(serviceId);
+        }
+
+        if (_settings is not null)
+        {
+            _settings.Current.VisibleServices = _logVisibleServices.ToList();
+            _settings.Save();
+        }
+
+        RefreshDashboardLogs();
+        NotifyDashboardStatusProperties();
+    }
+
+    public void RefreshDashboardLogs()
+    {
+        DashboardLines.Clear();
+
+        if (_logs is not null)
+        {
+            IReadOnlySet<string>? visibleServices = string.Equals(DashboardLogMode, "Single", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(SelectedRail?.Id)
+                    ? new HashSet<string>(new[] { SelectedRail.Id }, StringComparer.OrdinalIgnoreCase)
+                    : _logVisibleServices.Count == 0
+                        ? null
+                        : _logVisibleServices.ToHashSet();
+
+            var options = new LogFilterOptions
+            {
+                VisibleServices = visibleServices,
+                MinimumSeverity = _minimumLogSeverity,
+                SearchText = _filterText
+            };
+
+            foreach (var line in _logs
+                .GetMergedSnapshot(MaxDashboardLogLines)
+                .Where(options.Matches)
+                .TakeLast(MaxDashboardLogLines))
+            {
+                DashboardLines.Add(CreateDashboardLineViewModel(line));
+            }
+        }
+
+        OnPropertyChanged(nameof(HasDashboardLogLines), nameof(IsDashboardLogEmpty));
+        NotifyDashboardStatusProperties();
+        UpdateCommands();
+    }
+
+    private LogLineViewModel CreateDashboardLineViewModel(LogLine line)
+    {
+        var isDocker = _engine?.Find(line.ServiceId)?.Kind == ServiceKind.Docker;
+
+        return new LogLineViewModel(
+            line,
+            showService: false,
+            treatStandardErrorAsError: !isDocker,
+            highlight: _filterText,
+            traceUiUrl: TraceUiUrl,
+            showTimestamps: true,
+            colorSlot: GetColorSlot(line.ServiceId));
+    }
+
+    private void DrainDashboardPendingLines()
+    {
+        if (_disposed || _isDashboardLogPaused)
+        {
+            return;
+        }
+
+        var added = false;
+
+        while (_pendingDashboardLines.TryDequeue(out var line))
+        {
+            if (!_logVisibleServices.Contains(line.ServiceId))
+            {
+                continue;
+            }
+
+            if (!MatchesFilter(line))
+            {
+                continue;
+            }
+
+            DashboardLines.Add(CreateDashboardLineViewModel(line));
+            added = true;
+        }
+
+        if (!added)
+        {
+            return;
+        }
+
+        while (DashboardLines.Count > MaxDashboardLogLines)
+        {
+            DashboardLines.RemoveAt(0);
+        }
+
+        OnPropertyChanged(nameof(HasDashboardLogLines), nameof(IsDashboardLogEmpty));
+        NotifyDashboardStatusProperties();
+    }
+
+    private void ClearDashboardLogs()
+    {
+        while (_pendingDashboardLines.TryDequeue(out _))
+        {
+        }
+
+        if (_logs is not null)
+        {
+            foreach (var serviceId in _logVisibleServices.ToList())
+            {
+                _logs.Clear(serviceId);
+            }
+        }
+
+        DashboardLines.Clear();
+        OnPropertyChanged(nameof(HasDashboardLogLines), nameof(IsDashboardLogEmpty));
+        NotifyDashboardStatusProperties();
+        UpdateCommands();
+    }
+
+    private void OpenSelectedServiceUrl()
+    {
+        var url = SelectedServiceUrl;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            StatusMessage = "This service has no open URL.";
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            StatusMessage = $"Opened {url}";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            StatusMessage = $"Could not open {url}: {ex.Message}";
+        }
+    }
+
+    private void ShowPrimaryAttentionError()
+    {
+        var attention = PrimaryAttention;
+        if (attention is null)
+        {
+            return;
+        }
+
+        var row = RailGroups
+            .SelectMany(group => group)
+            .FirstOrDefault(item => string.Equals(item.Id, attention.ServiceId, StringComparison.OrdinalIgnoreCase));
+
+        if (row is not null)
+        {
+            row.IsSelected = true;
+        }
+
+        LogLevelIndex = 3;
+        RefreshDashboardLogs();
+        StatusMessage = $"Showing errors for {attention.ServiceName}.";
+    }
+
+    private async Task RestartPrimaryAttentionServiceAsync()
+    {
+        var attention = PrimaryAttention;
+        if (attention is null)
+        {
+            return;
+        }
+
+        await RunAsync(
+            $"Restarting {attention.ServiceName}…",
+            () => _engine!.RestartAsync(attention.ServiceId));
+    }
+
+    private void UpdateAttention()
+    {
+        var attention = Services
+            .Where(service => service.Status is ServiceStatus.Failed or ServiceStatus.Unhealthy or ServiceStatus.WaitingOnDependency)
+            .OrderBy(service => service.Status switch
+            {
+                ServiceStatus.Failed => 0,
+                ServiceStatus.Unhealthy => 1,
+                _ => 2
+            })
+            .Select(service => new AttentionItemViewModel(
+                service.Id,
+                service.Name,
+                service.Status == ServiceStatus.Failed ? "Error" : "Warning",
+                service.Status switch
+                {
+                    ServiceStatus.Failed => service.HealthText ?? "Failed",
+                    ServiceStatus.Unhealthy => service.HealthText ?? "Unhealthy",
+                    _ => service.StatusText
+                }))
+            .ToList();
+
+        var changed = AttentionItems.Count != attention.Count ||
+                      !AttentionItems.Select(item => item.ServiceId + item.Severity + item.Message)
+                          .SequenceEqual(attention.Select(item => item.ServiceId + item.Severity + item.Message));
+
+        if (!changed)
+        {
+            return;
+        }
+
+        AttentionItems.Clear();
+        foreach (var item in attention)
+        {
+            AttentionItems.Add(item);
+        }
+
+        OnPropertyChanged(nameof(PrimaryAttention));
+        OnPropertyChanged(nameof(HasAttentionItems));
+        OnPropertyChanged(nameof(HasErrorAttention));
+        OnPropertyChanged(nameof(HasWarningAttention));
+        OnPropertyChanged(nameof(AttentionOverflowText));
+        UpdateCommands();
+    }
+
+    private async Task RefreshDockerConnectionStateAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_docker is null)
+        {
+            DockerConnectionText = "Docker not configured";
+            return;
+        }
+
+        try
+        {
+            var available = await _docker.IsAvailableAsync().ConfigureAwait(false);
+            DockerConnectionText = available ? "Docker connected" : "Docker disconnected";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException)
+        {
+            DockerConnectionText = "Docker disconnected";
+        }
+    }
+
+    private void UpdateSparkline()
+    {
+        var serviceId = SelectedRail?.Id;
+        if (string.IsNullOrWhiteSpace(serviceId) || _disposed)
+        {
+            _selectedSparkline = null;
+            OnPropertyChanged(nameof(SelectedSparkline), nameof(HasSelectedSparkline));
+            return;
+        }
+
+        var history = _telemetryHistoryStore.GetHistory(serviceId);
+
+        var points = history
+            .Skip(Math.Max(0, history.Count - 60))
+            .Select(snapshot => snapshot.CpuPercent)
+            .ToList();
+
+        _selectedSparkline = SparklineGeometry.Build(points);
+        OnPropertyChanged(nameof(SelectedSparkline), nameof(HasSelectedSparkline));
     }
 
     private void ApplySnapshot(ServiceSnapshot snapshot)

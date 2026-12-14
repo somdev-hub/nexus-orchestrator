@@ -7,9 +7,14 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:local="using:Nexus.Orchestrator"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:chrome="using:Nexus.Orchestrator.Controls"
     xmlns:views="using:Nexus.Orchestrator.Views"
     xmlns:vm="using:Nexus.Orchestrator.ViewModels"
     mc:Ignorable="d">
+
+    <Page.Resources>
+        <local:BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+    </Page.Resources>
 
     <Grid RowDefinitions="*,Auto">
 
@@ -20,7 +25,8 @@
             IsPaneToggleButtonVisible="False"
             IsSettingsVisible="False"
             OpenPaneLength="200"
-            PaneDisplayMode="Left"
+            CompactModeThresholdWidth="0"
+            PaneDisplayMode="Auto"
             SelectionChanged="OnNavSelectionChanged">
 
             <NavigationView.MenuItems>
@@ -52,175 +58,576 @@
 
             <Grid>
 
-                <!--  ===================== Dashboard =====================  -->
+<!--  ===================== Dashboard =====================  -->
                 <Grid
                     Padding="24,16,24,16"
                     RowDefinitions="Auto,Auto,*"
                     Visibility="{x:Bind ViewModel.IsDashboardVisible, Mode=OneWay}">
 
-                    <Grid Margin="0,0,0,14" ColumnDefinitions="*,Auto">
-                        <StackPanel Spacing="2">
-                            <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Dashboard" />
+                    <!--  [1] Command toolbar: icons first, then profile + palette, summary on the right  -->
+                    <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="12">
+                        <CommandBar
+                            Grid.Column="0"
+                            HorizontalAlignment="Left"
+                            DefaultLabelPosition="Collapsed"
+                                                IsDynamicOverflowEnabled="True"
+                                                Background="Transparent">
+                                                <CommandBar.KeyboardAccelerators>
+                                                    <KeyboardAccelerator Key="F5" Invoked="OnToolbarAcceleratorInvoked" />
+                                                    <KeyboardAccelerator Key="F5" Modifiers="Shift" Invoked="OnToolbarAcceleratorInvoked" />
+                                                    <KeyboardAccelerator Key="F5" Modifiers="Control,Shift" Invoked="OnToolbarAcceleratorInvoked" />
+                                                </CommandBar.KeyboardAccelerators>
+                                                <CommandBar.PrimaryCommands>
+                                                    <AppBarButton
+                                                        Command="{x:Bind ViewModel.StartAllCommand}"
+                                                        AutomationProperties.Name="Start all"
+                                                        ToolTipService.ToolTip="Start all (F5)">
+                                                        <AppBarButton.Icon>
+                                                            <FontIcon
+                                                                FontSize="14"
+                                                                Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                                                Glyph="&#xE768;" />
+                                                        </AppBarButton.Icon>
+                                                    </AppBarButton>
+                                                    <AppBarButton
+                                                        Command="{x:Bind ConfirmedStopAll}"
+                                                        AutomationProperties.Name="Stop all"
+                                                        ToolTipService.ToolTip="Stop all (Shift+F5)">
+                                                        <AppBarButton.Icon>
+                                                            <FontIcon
+                                                                FontSize="14"
+                                                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                                Glyph="&#xE71A;" />
+                                                        </AppBarButton.Icon>
+                                                    </AppBarButton>
+                                                    <AppBarButton
+                                                        Command="{x:Bind ConfirmedRestartAll}"
+                                                        AutomationProperties.Name="Restart all"
+                                                        ToolTipService.ToolTip="Restart all (Ctrl+Shift+F5)">
+                                                        <AppBarButton.Icon>
+                                                            <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                                                        </AppBarButton.Icon>
+                                                    </AppBarButton>
+                        </CommandBar.PrimaryCommands>
+                                                <CommandBar.SecondaryCommands>
+                                                    <AppBarButton
+                                                        AutomationProperties.Name="Run selected services"
+                                                        Label="Run selected…"
+                                                        ToolTipService.ToolTip="Choose services to run">
+                                                        <AppBarButton.Icon>
+                                                            <FontIcon FontSize="14" Glyph="&#xE712;" />
+                                                        </AppBarButton.Icon>
+                                                        <AppBarButton.Flyout>
+                                                            <Flyout x:Name="RunSelectionFlyout" Placement="BottomEdgeAlignedLeft">
+                                                                <StackPanel Width="320" Spacing="10">
+                                                                    <Grid ColumnDefinitions="*,Auto">
+                                                                        <TextBlock
+                                                                            VerticalAlignment="Center"
+                                                                            FontSize="12"
+                                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                            Text="{x:Bind ViewModel.SelectionSummary, Mode=OneWay}" />
+                                                                        <StackPanel
+                                                                            Grid.Column="1"
+                                                                            Orientation="Horizontal"
+                                                                            Spacing="4">
+                                                                            <HyperlinkButton
+                                                                                Padding="4,2"
+                                                                                Click="OnSelectAllClick"
+                                                                                Content="All" />
+                                                                            <HyperlinkButton
+                                                                                Padding="4,2"
+                                                                                Click="OnSelectNoneClick"
+                                                                                Content="None" />
+                                                                        </StackPanel>
+                                                                    </Grid>
+
+                                                                    <ScrollViewer MaxHeight="300">
+                                                                        <ItemsControl ItemsSource="{x:Bind ViewModel.SelectionOptions}">
+                                                                            <ItemsControl.ItemTemplate>
+                                                                                <DataTemplate x:DataType="vm:ServiceSelectionViewModel">
+                                                                                    <CheckBox
+                                                                                        Content="{x:Bind Name}"
+                                                                                        IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
+                                                                                        IsEnabled="{x:Bind CanSelect}" />
+                                                                                </DataTemplate>
+                                                                            </ItemsControl.ItemTemplate>
+                                                                        </ItemsControl>
+                                                                    </ScrollViewer>
+
+                                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                                        <Button
+                                                                            Click="OnFlyoutActionClick"
+                                                                            Command="{x:Bind ViewModel.StartSelectedCommand}"
+                                                                            Content="Start" />
+                                                                        <Button
+                                                                            Click="OnFlyoutActionClick"
+                                                                            Command="{x:Bind ConfirmedStopSelected}"
+                                                                            Content="Stop" />
+                                                                        <Button
+                                                                            Click="OnFlyoutActionClick"
+                                                                            Command="{x:Bind ConfirmedRestartSelected}"
+                                                                            Content="Restart" />
+                                                                    </StackPanel>
+                                                                </StackPanel>
+                                                            </Flyout>
+                                                        </AppBarButton.Flyout>
+                                                    </AppBarButton>
+                                                    <AppBarButton
+                                                        Command="{x:Bind ViewModel.StartAutoStartCommand}"
+                                                        Label="Start auto-start set"
+                                                        ToolTipService.ToolTip="Start the configured auto-start set">
+                                                        <AppBarButton.Icon>
+                                                            <FontIcon FontSize="14" Glyph="&#xE768;" />
+                                                        </AppBarButton.Icon>
+                                                    </AppBarButton>
+                                                    <AppBarSeparator />
+                                                    <AppBarButton
+                                                        Command="{x:Bind ViewModel.OpenJaegerCommand}"
+                                                        Label="Open Jaeger"
+                                                        ToolTipService.ToolTip="Open Jaeger">
+                                                        <AppBarButton.Icon>
+                                                            <FontIcon FontSize="14" Glyph="&#xE9D9;" />
+                                                        </AppBarButton.Icon>
+                                                    </AppBarButton>
+                                                    <AppBarButton
+                                                        Click="OnCopyTelemetryClick"
+                                                        Label="Copy metrics"
+                                                        ToolTipService.ToolTip="Copy the current telemetry snapshot">
+                                                        <AppBarButton.Icon>
+                                                            <FontIcon FontSize="14" Glyph="&#xE8C8;" />
+                                                        </AppBarButton.Icon>
+                                                    </AppBarButton>
+                                                </CommandBar.SecondaryCommands>
+                                            </CommandBar>
+                        <StackPanel
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Orientation="Horizontal"
+                            Spacing="8">
+                            <Rectangle
+                                Width="1"
+                                Height="20"
+                                Margin="0,0,4,0"
+                                Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             <TextBlock
+                                VerticalAlignment="Center"
                                 FontSize="12"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Text="Start, stop, and restart everything, or run a subset. Each running service gets its own console below." />
+                                Text="Profile" />
+                            <ComboBox
+                                Width="170"
+                                ItemsSource="{x:Bind ViewModel.Profiles}"
+                                PlaceholderText="Choose"
+                                SelectedItem="{x:Bind ViewModel.SelectedProfile, Mode=TwoWay}" />
+                            <Button Command="{x:Bind ViewModel.StartProfileCommand}" Content="Run profile" />
+                            <Button
+                                Width="240"
+                                HorizontalContentAlignment="Stretch"
+                                AutomationProperties.Name="Command palette"
+                                Command="{x:Bind ViewModel.OpenCommandPaletteCommand}"
+                                ToolTipService.ToolTip="Command palette (Ctrl+K)">
+                                <Button.KeyboardAccelerators>
+                                    <KeyboardAccelerator Key="K" Modifiers="Control" />
+                                </Button.KeyboardAccelerators>
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                    <FontIcon
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Glyph="&#xE721;" />
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="Command palette" />
+                                    <TextBlock
+                                        Grid.Column="2"
+                                        VerticalAlignment="Center"
+                                        FontFamily="Cascadia Mono,Consolas"
+                                        FontSize="11"
+                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                        Text="Ctrl+K" />
+                                </Grid>
+                            </Button>
                         </StackPanel>
-                        <TextBlock
-                            Grid.Column="1"
-                            VerticalAlignment="Bottom"
-                            FontSize="12"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}" />
+                        <StackPanel
+                            Grid.Column="3"
+                            VerticalAlignment="Center"
+                            Orientation="Horizontal"
+                            Spacing="12">
+                            <TextBlock
+                                VerticalAlignment="Center"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}" />
+                            <ProgressRing
+                                Width="18"
+                                Height="18"
+                                VerticalAlignment="Center"
+                                IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
+                        </StackPanel>
                     </Grid>
 
-                    <Border
+                    <!--  [2] Attention banner (InfoBar.IsOpen defaults to false, so it must be bound)  -->
+                    <InfoBar
                         Grid.Row="1"
-                        Padding="12"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8">
-                        <StackPanel Spacing="10">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button
-                                    Command="{x:Bind ViewModel.StartAllCommand}"
-                                    Content="Start all"
-                                    Style="{StaticResource AccentButtonStyle}" />
-                                <Button Click="OnStopAllClick" Content="Stop all" />
-                                <Button Click="OnRestartAllClick" Content="Restart all" />
+                        Margin="0,10"
+                        IsClosable="False"
+                        IsOpen="{x:Bind ViewModel.HasErrorAttention, Mode=OneWay}"
+                        Message="{x:Bind ViewModel.PrimaryAttention.Message, Mode=OneWay}"
+                        Severity="Error"
+                        Title="{x:Bind ViewModel.PrimaryAttention.ServiceName, Mode=OneWay}">
+                        <InfoBar.ActionButton>
+                            <Button Command="{x:Bind ViewModel.ShowAttentionErrorCommand}" Content="Show error" />
+                        </InfoBar.ActionButton>
+                        <InfoBar.Content>
+                            <HyperlinkButton
+                                Content="{x:Bind ViewModel.AttentionOverflowText, Mode=OneWay}"
+                                Visibility="{x:Bind local:MainPage.VisibleIfText(ViewModel.AttentionOverflowText), Mode=OneWay}" />
+                        </InfoBar.Content>
+                    </InfoBar>
+                    <InfoBar
+                        Grid.Row="1"
+                        Margin="0,10"
+                        IsClosable="False"
+                        IsOpen="{x:Bind ViewModel.HasWarningAttention, Mode=OneWay}"
+                        Message="{x:Bind ViewModel.PrimaryAttention.Message, Mode=OneWay}"
+                        Severity="Warning"
+                        Title="{x:Bind ViewModel.PrimaryAttention.ServiceName, Mode=OneWay}">
+                        <InfoBar.ActionButton>
+                            <Button Command="{x:Bind ViewModel.ShowAttentionErrorCommand}" Content="Show error" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
 
-                                <DropDownButton Content="Run selected…">
-                                    <DropDownButton.Flyout>
-                                        <Flyout x:Name="RunSelectionFlyout" Placement="BottomEdgeAlignedLeft">
-                                            <StackPanel Width="320" Spacing="10">
-                                                <Grid ColumnDefinitions="*,Auto">
+                    <!--  [3] Navigation is the NavigationView pane; [4] service rail + [5] log surface  -->
+                    <Grid
+                        Grid.Row="2"
+                        Margin="0,12,0,0"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        ColumnDefinitions="220,*"
+                        ColumnSpacing="16">
+
+                        <!--  [4] Service rail: compact rows, eye toggle + status dot + name + status  -->
+                        <Border
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8">
+                            <ScrollViewer Padding="8,0,8,10" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{x:Bind ViewModel.RailGroups, Mode=OneWay}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:ServiceRailGroupViewModel">
+                                            <StackPanel Margin="0,10,0,0">
+                                                <Grid Margin="6,0,6,4" ColumnDefinitions="*,Auto">
                                                     <TextBlock
-                                                        VerticalAlignment="Center"
-                                                        FontSize="12"
-                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                        Text="{x:Bind ViewModel.SelectionSummary, Mode=OneWay}" />
-                                                    <StackPanel
+                                                        FontSize="11"
+                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                        Text="{x:Bind Name, Mode=OneWay}" />
+                                                    <TextBlock
                                                         Grid.Column="1"
-                                                        Orientation="Horizontal"
-                                                        Spacing="4">
-                                                        <HyperlinkButton
-                                                            Padding="4,2"
-                                                            Click="OnSelectAllClick"
-                                                            Content="All" />
-                                                        <HyperlinkButton
-                                                            Padding="4,2"
-                                                            Click="OnSelectNoneClick"
-                                                            Content="None" />
-                                                    </StackPanel>
+                                                        HorizontalAlignment="Right"
+                                                        FontSize="11"
+                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                        Text="{x:Bind CountText, Mode=OneWay}" />
                                                 </Grid>
 
-                                                <ScrollViewer MaxHeight="300">
-                                                    <ItemsControl ItemsSource="{x:Bind ViewModel.SelectionOptions}">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="vm:ServiceSelectionViewModel">
-                                                                <CheckBox
-                                                                    Content="{x:Bind Name}"
-                                                                    IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
-                                                                    IsEnabled="{x:Bind CanSelect}" />
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
-                                                </ScrollViewer>
-
-                                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                                    <Button
-                                                        Click="OnFlyoutActionClick"
-                                                        Command="{x:Bind ViewModel.StartSelectedCommand}"
-                                                        Content="Start" />
-                                                    <Button
-                                                        Click="OnStopSelectedClick"
-                                                        Content="Stop" />
-                                                    <Button
-                                                        Click="OnRestartSelectedClick"
-                                                        Content="Restart" />
-                                                </StackPanel>
+                                                <ItemsControl ItemsSource="{x:Bind}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:ServiceRailItemViewModel">
+                                                            <Grid
+                                                                Height="30"
+                                                                ColumnDefinitions="Auto,*"
+                                                                ContextRequested="OnServiceRailContextRequested">
+                                                                <Border
+                                                                    Grid.ColumnSpan="2"
+                                                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                                    CornerRadius="4"
+                                                                    Visibility="{x:Bind IsSelected, Mode=OneWay}" />
+                                                                <ToggleButton
+                                                                    Width="26"
+                                                                    Height="26"
+                                                                    Padding="0"
+                                                                    VerticalAlignment="Center"
+                                                                    AutomationProperties.Name="Show logs"
+                                                                    Background="Transparent"
+                                                                    BorderThickness="0"
+                                                                    IsChecked="{x:Bind IsLogVisible, Mode=TwoWay}"
+                                                                    ToolTipService.ToolTip="Show this service in the combined log">
+                                                                    <FontIcon
+                                                                        FontSize="13"
+                                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                        Glyph="{x:Bind EyeGlyph, Mode=OneWay}" />
+                                                                </ToggleButton>
+                                                                <Button
+                                                                    Grid.Column="1"
+                                                                    Height="30"
+                                                                    MinHeight="30"
+                                                                    Padding="6,0"
+                                                                    HorizontalAlignment="Stretch"
+                                                                    HorizontalContentAlignment="Stretch"
+                                                                    AutomationProperties.Name="{x:Bind Name, Mode=OneWay}"
+                                                                    Background="Transparent"
+                                                                    BorderThickness="0"
+                                                                    Command="{x:Bind SelectCommand}"
+                                                                    CornerRadius="4">
+                                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                                                        <Ellipse
+                                                                            Width="8"
+                                                                            Height="8"
+                                                                            VerticalAlignment="Center"
+                                                                            Fill="{x:Bind StatusBrush, Mode=OneWay}" />
+                                                                        <TextBlock
+                                                                            Grid.Column="1"
+                                                                            VerticalAlignment="Center"
+                                                                            FontSize="12"
+                                                                            Text="{x:Bind Name, Mode=OneWay}"
+                                                                            TextTrimming="CharacterEllipsis" />
+                                                                        <TextBlock
+                                                                            Grid.Column="2"
+                                                                            VerticalAlignment="Center"
+                                                                            FontFamily="Cascadia Mono,Consolas"
+                                                                            FontSize="11"
+                                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                            MaxWidth="72"
+                                                            Text="{x:Bind StatusText, Mode=OneWay}"
+                                                                            TextTrimming="CharacterEllipsis" />
+                                                                    </Grid>
+                                                                </Button>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
                                             </StackPanel>
-                                        </Flyout>
-                                    </DropDownButton.Flyout>
-                                </DropDownButton>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Border>
 
-                                <ProgressRing
-                                    Width="20"
-                                    Height="20"
+                        <!--  [5] Log surface + [6] details strip  -->
+                        <Grid
+                            Grid.Column="1"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"
+                            RowDefinitions="Auto,*,Auto">
+                            <Grid Margin="0,0,0,8" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+                                <SelectorBar x:Name="DashboardLogModeSelector" SelectionChanged="OnLogModeChanged">
+                                    <SelectorBarItem
+                                        IsSelected="True"
+                                        Tag="Combined"
+                                        Text="Combined" />
+                                    <SelectorBarItem Tag="Split" Text="Split" />
+                                    <SelectorBarItem Tag="Single" Text="Single" />
+                                </SelectorBar>
+                                <TextBox
+                                    Grid.Column="1"
+                                    Width="280"
+                                    HorizontalAlignment="Left"
                                     VerticalAlignment="Center"
-                                    IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
-                            </StackPanel>
+                                    AutomationProperties.Name="Filter logs"
+                                    PlaceholderText="Filter logs"
+                                    TextChanged="OnFilterTextChanged" />
+                                <SelectorBar
+                                    x:Name="DashboardLevelSelector"
+                                    Grid.Column="2"
+                                    AutomationProperties.Name="Minimum log level"
+                                    SelectionChanged="OnLevelChanged">
+                                    <SelectorBarItem
+                                        IsSelected="True"
+                                        Tag="0"
+                                        Text="All" />
+                                    <SelectorBarItem Tag="2" Text="Warn+" />
+                                    <SelectorBarItem Tag="3" Text="Error" />
+                                </SelectorBar>
+                                <Button
+                                    Grid.Column="3"
+                                    Command="{x:Bind ViewModel.ToggleDashboardPauseCommand}"
+                                    Content="{x:Bind ViewModel.DashboardPauseLabel, Mode=OneWay}" />
+                                <ToggleButton
+                                    Grid.Column="4"
+                                    Content="Wrap"
+                                    IsChecked="{x:Bind ViewModel.IsDashboardWordWrapEnabled, Mode=TwoWay}" />
+                                <Button
+                                    Grid.Column="5"
+                                    Command="{x:Bind ViewModel.ClearDashboardLogsCommand}"
+                                    Content="Clear" />
+                            </Grid>
 
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <TextBlock
-                                    VerticalAlignment="Center"
-                                    FontSize="12"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Text="Profiles" />
-                                <ComboBox
-                                    Width="150"
-                                    ItemsSource="{x:Bind ViewModel.Profiles}"
-                                    PlaceholderText="Choose"
-                                    SelectedItem="{x:Bind ViewModel.SelectedProfile, Mode=TwoWay}" />
-                                <Button Command="{x:Bind ViewModel.StartProfileCommand}" Content="Start profile" />
-                                <AppBarSeparator Height="20" />
-                                <Button Command="{x:Bind ViewModel.StartAutoStartCommand}" Content="Start auto-start set" />
-                                <TextBlock
-                                    VerticalAlignment="Center"
-                                    FontSize="12"
-                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                    Text="Nothing starts automatically when the app opens." />
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
+                            <TeachingTip
+                                Title="Split view"
+                                IsOpen="{x:Bind ViewModel.IsSplitModeNoticeOpen, Mode=TwoWay}"
+                                PreferredPlacement="Bottom"
+                                Subtitle="{x:Bind ViewModel.SplitModeNotice, Mode=OneWay}"
+                                Target="{x:Bind DashboardLogModeSelector}" />
 
-                    <Grid Grid.Row="2" Margin="0,16,0,0">
-                        <ScrollViewer
-                            HorizontalScrollMode="Disabled"
-                            HorizontalScrollBarVisibility="Disabled"
-                            VerticalScrollBarVisibility="Auto"
-                            VerticalScrollMode="Auto">
-                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.Consoles}" Margin="0,0,10,10">
-                                <ItemsRepeater.Layout>
-                                    <UniformGridLayout
-                                        ItemsStretch="Fill"
-                                        MinColumnSpacing="12"
-                                        MinItemHeight="260"
-                                        MinItemWidth="420"
-                                        MinRowSpacing="12" />
-                                </ItemsRepeater.Layout>
-                                <ItemsRepeater.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:ConsolePaneViewModel">
-                                        <views:ConsolePaneView Pane="{x:Bind}" />
-                                    </DataTemplate>
-                                </ItemsRepeater.ItemTemplate>
-                            </ItemsRepeater>
-                        </ScrollViewer>
+                            <Border
+                                Grid.Row="1"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8">
+                                <Grid>
+                                    <ListView
+                                        x:Name="DashboardLogList"
+                                        Padding="8,6"
+                                        HorizontalAlignment="Stretch"
+                                        ItemsSource="{x:Bind ViewModel.DashboardLines, Mode=OneWay}"
+                                        ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                        ScrollViewer.HorizontalScrollMode="Enabled"
+                                        SelectionMode="None"
+                                        ShowsScrollingPlaceholders="False">
+                                        <ListView.ItemContainerStyle>
+                                            <Style TargetType="ListViewItem">
+                                                <Setter Property="MinHeight" Value="0" />
+                                                <Setter Property="Padding" Value="0,1" />
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            </Style>
+                                        </ListView.ItemContainerStyle>
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:LogLineViewModel">
+                                                <Grid ColumnDefinitions="Auto,Auto,*">
+                                                    <TextBlock
+                                                        VerticalAlignment="Top"
+                                                        FontFamily="Cascadia Mono,Consolas"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Text="{x:Bind TimestampText, Mode=OneWay}" />
+                                                    <Grid
+                                                        Grid.Column="1"
+                                                        Width="84"
+                                                        Margin="10,1,10,0"
+                                                        VerticalAlignment="Top">
+                                                        <chrome:ServiceTag
+                                                            HorizontalAlignment="Stretch"
+                                                            ColorSlot="{x:Bind ColorSlot, Mode=OneWay}"
+                                                            DisplayName="{x:Bind ServiceId, Mode=OneWay}"
+                                                            ServiceId="{x:Bind ServiceId, Mode=OneWay}"
+                                                            Variant="Tag" />
+                                                    </Grid>
+                                                    <StackPanel Grid.Column="2">
+                                                        <RichTextBlock
+                                                            FontFamily="Cascadia Mono,Consolas"
+                                                            FontSize="12"
+                                                            IsTextSelectionEnabled="True"
+                                                            views:AnsiTextBehavior.DefaultForeground="{x:Bind Foreground}"
+                                                            views:AnsiTextBehavior.Text="{x:Bind Text}"
+                                                            views:AnsiTextBehavior.TraceUrl="{x:Bind TraceUrl}" />
+                                                        <Button
+                                                            Margin="14,0,0,0"
+                                                            Padding="4,0"
+                                                            HorizontalAlignment="Left"
+                                                            AutomationProperties.Name="{x:Bind ContinuationLabel, Mode=OneWay}"
+                                                            Background="Transparent"
+                                                            BorderThickness="0"
+                                                            Click="OnToggleLogContinuationClick"
+                                                            Content="{x:Bind ContinuationLabel, Mode=OneWay}"
+                                                            FontSize="11"
+                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                            Visibility="{x:Bind ContinuationButtonVisibility}" />
+                                                        <TextBlock
+                                                            Margin="30,0,0,2"
+                                                            FontFamily="Cascadia Mono,Consolas"
+                                                            FontSize="11"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            IsTextSelectionEnabled="True"
+                                                            Text="{x:Bind ContinuationText, Mode=OneWay}"
+                                                            TextWrapping="NoWrap"
+                                                            Visibility="{x:Bind ContinuationVisibility, Mode=OneWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
 
-                        <StackPanel
-                            MaxWidth="440"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            Spacing="8"
-                            Visibility="{x:Bind ViewModel.IsConsoleEmpty, Mode=OneWay}">
-                            <FontIcon
-                                HorizontalAlignment="Center"
-                                FontSize="32"
-                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                Glyph="&#xE756;" />
-                            <TextBlock
-                                HorizontalAlignment="Center"
-                                Style="{StaticResource BodyStrongTextBlockStyle}"
-                                Text="No service consoles" />
-                            <TextBlock
-                                HorizontalAlignment="Center"
-                                FontSize="12"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Text="Start all services, a profile, or a few from “Run selected…”. A console appears here for every running service."
-                                TextAlignment="Center"
-                                TextWrapping="Wrap" />
-                        </StackPanel>
+                                    <TextBlock
+                                        Margin="16"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="No log output yet. Choose services in the rail or start the workspace."
+                                        Visibility="{x:Bind ViewModel.IsDashboardLogEmpty, Mode=OneWay}" />
+                                </Grid>
+                            </Border>
+
+                            <!--  [6] Details strip  -->
+                            <Border
+                                Grid.Row="2"
+                                Margin="0,10,0,0"
+                                Padding="12,8"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8">
+                                <Grid MinHeight="26">
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                        Text="Select a service in the rail to see its details."
+                                        Visibility="{x:Bind local:MainPage.VisibleIfNull(ViewModel.SelectedRail), Mode=OneWay}" />
+                                    <Grid
+                                        ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto"
+                                        ColumnSpacing="16"
+                                        Visibility="{x:Bind local:MainPage.VisibleIfNotNull(ViewModel.SelectedRail), Mode=OneWay}">
+                                        <StackPanel
+                                            VerticalAlignment="Center"
+                                            Orientation="Horizontal"
+                                            Spacing="8">
+                                            <Ellipse
+                                                Width="8"
+                                                Height="8"
+                                                VerticalAlignment="Center"
+                                                Fill="{x:Bind ViewModel.SelectedRail.StatusBrush, Mode=OneWay}" />
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                FontWeight="SemiBold"
+                                                Text="{x:Bind ViewModel.SelectedRail.Name, Mode=OneWay, TargetNullValue=''}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind ViewModel.SelectedRail.Service.StatusText, Mode=OneWay, TargetNullValue=''}" />
+                                        </StackPanel>
+                                        <StackPanel
+                                            Grid.Column="1"
+                                            VerticalAlignment="Center"
+                                            Orientation="Horizontal"
+                                            Spacing="12">
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                FontFamily="Cascadia Mono,Consolas"
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind ViewModel.SelectedRail.Service.TelemetryText, Mode=OneWay, TargetNullValue=''}"
+                                                Visibility="{x:Bind ViewModel.SelectedRail.Service.HasTelemetry, Mode=OneWay}" />
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                FontFamily="Cascadia Mono,Consolas"
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind ViewModel.SelectedServicePort, Mode=OneWay}" />
+                                        </StackPanel>
+                                        <chrome:Sparkline
+                                            Grid.Column="2"
+                                            Width="140"
+                                            Height="24"
+                                            HorizontalAlignment="Left"
+                                            Geometry="{x:Bind ViewModel.SelectedSparkline, Mode=OneWay}"
+                                            Visibility="{x:Bind ViewModel.HasSelectedSparkline, Mode=OneWay}" />
+                                        <HyperlinkButton
+                                            Grid.Column="4"
+                                            Command="{x:Bind ViewModel.OpenSelectedServiceUrlCommand}"
+                                            Content="{x:Bind ViewModel.SelectedServiceUrl, Mode=OneWay}"
+                                            Visibility="{x:Bind ViewModel.HasSelectedServiceUrl, Mode=OneWay}" />
+                                        <HyperlinkButton
+                                            Grid.Column="5"
+                                            Command="{x:Bind ViewModel.OpenJaegerCommand}"
+                                            Content="Jaeger"
+                                            Visibility="{x:Bind ViewModel.HasTraceUi, Mode=OneWay}" />
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </Grid>
                     </Grid>
                 </Grid>
 
@@ -251,74 +658,81 @@
                         </StackPanel>
                     </Grid>
 
-                    <TabView
+                    <!--  Fixed page sections, so SelectorBar instead of a closable TabView  -->
+                    <SelectorBar
+                        x:Name="TelemetrySelector"
                         Grid.Row="1"
-                        Grid.RowSpan="2"
-                        TabWidthMode="Equal"
-                        SelectedIndex="{x:Bind ViewModel.TelemetryTab, Mode=TwoWay}">
-                        <TabViewItem x:Name="CommonTelemetryTab" Header="Common">
-                            <TabViewItem.IconSource>
-                                <SymbolIconSource Symbol="Globe" />
-                            </TabViewItem.IconSource>
-                        </TabViewItem>
-                        <TabViewItem x:Name="ServiceTelemetryTab" Header="Service">
-                            <TabViewItem.IconSource>
-                                <SymbolIconSource Symbol="Contact" />
-                            </TabViewItem.IconSource>
-                        </TabViewItem>
-                    </TabView>
+                        Margin="0,0,0,16"
+                        SelectionChanged="OnTelemetrySectionChanged">
+                        <SelectorBarItem
+                            IsSelected="True"
+                            Tag="0"
+                            Text="Common" />
+                        <SelectorBarItem Tag="1" Text="Service" />
+                    </SelectorBar>
+
+                    <ContentControl
+                        x:Name="CommonTelemetryHost"
+                        Grid.Row="2"
+                        HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch" />
+                    <ContentControl
+                        x:Name="ServiceTelemetryHost"
+                        Grid.Row="2"
+                        HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch"
+                        Visibility="Collapsed" />
                 </Grid>
 
                 <!--  ===================== Services =====================  -->
                 <Grid Visibility="{x:Bind ViewModel.IsServicesVisible, Mode=OneWay}">
 
-                    <!--  Settings-style list  -->
+                    <!--  Service list: compact rows  -->
                     <Grid
                         Padding="24,16,24,24"
                         RowDefinitions="Auto,Auto,*"
                         Visibility="{x:Bind ViewModel.IsServiceListVisible, Mode=OneWay}">
-                        <StackPanel Margin="0,0,0,8" Spacing="2">
-                            <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Services" />
-                            <TextBlock
-                                FontSize="12"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Text="Every target in the active workspace, grouped by role. Select one to open its logs and actions." />
-                        </StackPanel>
+                        <Grid Margin="0,0,0,12" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <StackPanel Spacing="2">
+                                <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Services" />
+                                <TextBlock
+                                    FontSize="12"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="Every target in the active workspace, grouped by role. Select one to open its logs and actions." />
+                            </StackPanel>
+                            <Button
+                                Grid.Column="1"
+                                VerticalAlignment="Top"
+                                Click="OnAddServiceClick"
+                                Content="Add service"
+                                IsEnabled="{x:Bind ViewModel.HasWorkspaces, Mode=OneWay}"
+                                Style="{StaticResource AccentButtonStyle}" />
+                        </Grid>
 
-                        <StackPanel
-                            Grid.Row="1"
-                            Margin="0,2,0,2"
-                            Spacing="4">
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                <StackPanel
+                        <StackPanel Grid.Row="1" Margin="0,0,0,4" Spacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock
                                     VerticalAlignment="Center"
-                                    Orientation="Horizontal"
-                                    Spacing="8">
-                                    <TextBlock
-                                        VerticalAlignment="Center"
-                                        FontSize="12"
-                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        Text="Workspace" />
-                                    <ComboBox
-                                        x:Name="WorkspaceCombo"
-                                        MinWidth="220"
-                                        DisplayMemberPath="Name"
-                                        ItemsSource="{x:Bind ViewModel.Workspaces}"
-                                        SelectedItem="{x:Bind ViewModel.ActiveWorkspace, Mode=OneWay}"
-                                        SelectionChanged="OnWorkspaceSelectionChanged" />
-                                    <Button Click="OnNewWorkspaceClick" Content="New workspace" />
-                                    <Button Click="OnEditWorkspaceClick" Content="Edit" IsEnabled="{x:Bind ViewModel.HasWorkspaces, Mode=OneWay}" />
-                                    <Button Click="OnDeleteWorkspaceClick" Content="Remove" IsEnabled="{x:Bind ViewModel.HasWorkspaces, Mode=OneWay}" />
-                                </StackPanel>
-
+                                    FontSize="12"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="Workspace" />
+                                <ComboBox
+                                    x:Name="WorkspaceCombo"
+                                    MinWidth="220"
+                                    DisplayMemberPath="Name"
+                                    ItemsSource="{x:Bind ViewModel.Workspaces}"
+                                    SelectedItem="{x:Bind ViewModel.ActiveWorkspace, Mode=OneWay}"
+                                    SelectionChanged="OnWorkspaceSelectionChanged" />
+                                <Button Click="OnNewWorkspaceClick" Content="New workspace" />
                                 <Button
-                                    Grid.Column="1"
-                                    Click="OnAddServiceClick"
-                                    Content="Add service"
-                                    IsEnabled="{x:Bind ViewModel.HasWorkspaces, Mode=OneWay}"
-                                    Style="{StaticResource AccentButtonStyle}" />
-                            </Grid>
-
+                                    Click="OnEditWorkspaceClick"
+                                    Content="Edit"
+                                    IsEnabled="{x:Bind ViewModel.HasWorkspaces, Mode=OneWay}" />
+                                <Button
+                                    Click="OnDeleteWorkspaceClick"
+                                    Content="Remove"
+                                    IsEnabled="{x:Bind ViewModel.HasWorkspaces, Mode=OneWay}" />
+                            </StackPanel>
                             <TextBlock
                                 FontSize="12"
                                 Foreground="{ThemeResource TextFillColorTertiaryBrush}"
@@ -332,12 +746,10 @@
                             HorizontalScrollMode="Disabled"
                             VerticalScrollBarVisibility="Auto"
                             VerticalScrollMode="Auto">
-                            <ItemsControl
-                                Margin="0,0,8,24"
-                                ItemsSource="{x:Bind ViewModel.ServiceGroups}">
+                            <ItemsControl Margin="0,0,8,24" ItemsSource="{x:Bind ViewModel.ServiceGroups}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:ServiceGroupViewModel">
-                                        <StackPanel Margin="0,20,0,0">
+                                        <StackPanel Margin="0,18,0,0">
                                             <Grid
                                                 Margin="2,0,2,8"
                                                 ColumnDefinitions="*,Auto"
@@ -361,38 +773,63 @@
                                                 </ItemsControl.ItemsPanel>
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="vm:ServiceItemViewModel">
-                                                        <controls:SettingsCard
+                                                        <Button
+                                                            Height="44"
+                                                            Padding="16,0"
                                                             HorizontalAlignment="Stretch"
+                                                            HorizontalContentAlignment="Stretch"
+                                                            AutomationProperties.Name="{x:Bind Name}"
+                                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                            BorderThickness="1"
                                                             Click="OnServiceCardClick"
-                                                            Description="{x:Bind Detail, Mode=OneWay}"
-                                                            Header="{x:Bind Name}"
-                                                            IsClickEnabled="True"
+                                                            CornerRadius="6"
                                                             ToolTipService.ToolTip="{x:Bind Tooltip}">
-                                                            <controls:SettingsCard.HeaderIcon>
-                                                                <FontIcon FontSize="20" Glyph="{x:Bind IconGlyph}" />
-                                                            </controls:SettingsCard.HeaderIcon>
-
-                                                            <StackPanel
-                                                                VerticalAlignment="Center"
-                                                                Orientation="Horizontal"
-                                                                Spacing="6">
+                                                            <Grid ColumnDefinitions="*,120,170,200,Auto" ColumnSpacing="12">
                                                                 <TextBlock
-                                                                    Margin="0,0,8,0"
                                                                     VerticalAlignment="Center"
+                                                                    FontWeight="SemiBold"
+                                                                    Text="{x:Bind Name}"
+                                                                    TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock
+                                                                    Grid.Column="1"
+                                                                    VerticalAlignment="Center"
+                                                                    FontFamily="Cascadia Mono,Consolas"
+                                                                    FontSize="12"
+                                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                    Text="{x:Bind Detail, Mode=OneWay}"
+                                                                    TextTrimming="CharacterEllipsis" />
+                                                                <StackPanel
+                                                                    Grid.Column="2"
+                                                                    VerticalAlignment="Center"
+                                                                    Orientation="Horizontal"
+                                                                    Spacing="6">
+                                                                    <Ellipse
+                                                                        Width="8"
+                                                                        Height="8"
+                                                                        Fill="{x:Bind StatusBrush, Mode=OneWay}" />
+                                                                    <TextBlock
+                                                                        FontSize="12"
+                                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                        Text="{x:Bind StatusText, Mode=OneWay}" />
+                                                                </StackPanel>
+                                                                <TextBlock
+                                                                    Grid.Column="3"
+                                                                    VerticalAlignment="Center"
+                                                                    FontFamily="Cascadia Mono,Consolas"
                                                                     FontSize="12"
                                                                     Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                                     Text="{x:Bind TelemetryText, Mode=OneWay}"
+                                                                    TextTrimming="CharacterEllipsis"
                                                                     Visibility="{x:Bind HasTelemetry, Mode=OneWay}" />
-                                                                <Ellipse
-                                                                    Width="8"
-                                                                    Height="8"
-                                                                    Fill="{x:Bind StatusBrush, Mode=OneWay}" />
-                                                                <TextBlock
+                                                                <FontIcon
+                                                                    Grid.Column="4"
+                                                                    VerticalAlignment="Center"
                                                                     FontSize="12"
                                                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                    Text="{x:Bind StatusText, Mode=OneWay}" />
-                                                            </StackPanel>
-                                                        </controls:SettingsCard>
+                                                                    Glyph="&#xE76C;" />
+                                                            </Grid>
+                                                        </Button>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
@@ -428,13 +865,13 @@
                         </StackPanel>
                     </Grid>
 
-                    <!--  Service detail  -->
+                    <!--  Service detail: header actions, tabs, log toolbar  -->
                     <Grid
                         Padding="24,16,24,16"
-                        RowDefinitions="Auto,Auto,*"
+                        RowDefinitions="Auto,Auto,Auto,*"
                         Visibility="{x:Bind ViewModel.IsServiceDetailOpen, Mode=OneWay}">
 
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                             <Button
                                 Padding="6"
                                 VerticalAlignment="Center"
@@ -446,12 +883,15 @@
                                 <FontIcon FontSize="14" Glyph="&#xE72B;" />
                             </Button>
 
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <StackPanel
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Spacing="2">
                                 <TextBlock
                                     Style="{StaticResource SubtitleTextBlockStyle}"
                                     Text="{x:Bind ViewModel.SelectedService.Name, Mode=OneWay}"
                                     TextTrimming="CharacterEllipsis" />
-                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
                                     <Ellipse
                                         Width="8"
                                         Height="8"
@@ -461,12 +901,18 @@
                                         FontSize="12"
                                         Foreground="{x:Bind ViewModel.SelectedService.StatusBrush, Mode=OneWay}"
                                         Text="{x:Bind ViewModel.SelectedService.StatusText, Mode=OneWay}" />
+                                    <TextBlock
+                                        FontFamily="Cascadia Mono,Consolas"
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                        Text="{x:Bind ViewModel.SelectedService.TelemetryText, Mode=OneWay}"
+                                        Visibility="{x:Bind ViewModel.SelectedService.HasTelemetry, Mode=OneWay}" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="{x:Bind ViewModel.SelectedDetail, Mode=OneWay}"
+                                        TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
-                                <TextBlock
-                                    FontSize="12"
-                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                    Text="{x:Bind ViewModel.SelectedService.TelemetryText, Mode=OneWay}"
-                                    Visibility="{x:Bind ViewModel.SelectedService.HasTelemetry, Mode=OneWay}" />
                             </StackPanel>
 
                             <StackPanel
@@ -474,65 +920,105 @@
                                 VerticalAlignment="Center"
                                 Orientation="Horizontal"
                                 Spacing="8">
-                                <Button Command="{x:Bind ViewModel.StartCommand}" Content="Start" />
-                                <Button Click="OnStopServiceClick" Content="Stop" />
-                                <Button Click="OnRestartServiceClick" Content="Restart" />
+                                <Button Command="{x:Bind ViewModel.StartCommand}" Style="{StaticResource AccentButtonStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon FontSize="14" Glyph="&#xE768;" />
+                                        <TextBlock Text="Start" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Click="OnRestartServiceClick" IsEnabled="{x:Bind ViewModel.SelectedService.CanStop, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                                        <TextBlock Text="Restart" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Click="OnStopServiceClick" IsEnabled="{x:Bind ViewModel.SelectedService.CanStop, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon
+                                            FontSize="14"
+                                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                            Glyph="&#xE71A;" />
+                                        <TextBlock Text="Stop" />
+                                    </StackPanel>
+                                </Button>
                                 <Button
                                     Command="{x:Bind ViewModel.OpenCommand}"
                                     Content="Open"
                                     ToolTipService.ToolTip="Open the project folder in File Explorer" />
-                                <Button Click="OnEditServiceClick" Content="Edit" />
-                                <Button Click="OnDeleteServiceClick" Content="Remove" />
-                                <Button Command="{x:Bind ViewModel.ClearLogsCommand}" Content="Clear" />
-                                <Button
-                                    Click="OnCopyLogsClick"
-                                    Content="Copy"
-                                    ToolTipService.ToolTip="Copy the visible log lines to the clipboard" />
-                                <ToggleSwitch
-                                    x:Name="TimestampToggle"
-                                    IsOn="{x:Bind ViewModel.ShowTimestamps, Mode=TwoWay}"
-                                    OffContent="Timestamps"
-                                    OnContent="Timestamps"
-                                    ToolTipService.ToolTip="Show/hide timestamps in log lines" />
+                                <Button AutomationProperties.Name="More actions" ToolTipService.ToolTip="More actions">
+                                    <FontIcon FontSize="14" Glyph="&#xE712;" />
+                                    <Button.Flyout>
+                                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                            <MenuFlyoutItem Click="OnEditServiceClick" Text="Edit" />
+                                            <MenuFlyoutItem Click="OnDeleteServiceClick" Text="Remove" />
+                                            <MenuFlyoutSeparator />
+                                            <MenuFlyoutItem Command="{x:Bind ViewModel.ClearLogsCommand}" Text="Clear logs" />
+                                            <MenuFlyoutItem Click="OnCopyLogsClick" Text="Copy logs" />
+                                        </MenuFlyout>
+                                    </Button.Flyout>
+                                </Button>
                             </StackPanel>
                         </Grid>
 
-                        <Grid
+                        <SelectorBar
+                            x:Name="DetailTabSelector"
                             Grid.Row="1"
-                            Margin="0,10,0,8"
-                            ColumnDefinitions="*,Auto,Auto,Auto"
+                            Margin="0,12,0,0"
+                            SelectionChanged="OnDetailTabChanged">
+                            <SelectorBarItem
+                                IsSelected="True"
+                                Tag="Logs"
+                                Text="Logs" />
+                            <SelectorBarItem Tag="Config" Text="Config" />
+                            <SelectorBarItem Tag="Health" Text="Health" />
+                            <SelectorBarItem Tag="Metrics" Text="Metrics" />
+                        </SelectorBar>
+
+                        <Grid
+                            x:Name="DetailLogsToolbar"
+                            Grid.Row="2"
+                            Margin="0,12,0,8"
+                            ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto"
                             ColumnSpacing="8">
-                            <TextBlock
+                            <TextBox
+                                Width="260"
                                 VerticalAlignment="Center"
-                                FontSize="12"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Text="{x:Bind ViewModel.SelectedDetail, Mode=OneWay}"
-                                TextTrimming="CharacterEllipsis" />
-                            <Button
+                                AutomationProperties.Name="Filter logs"
+                                PlaceholderText="Filter logs"
+                                TextChanged="OnFilterTextChanged" />
+                            <SelectorBar
+                                x:Name="DetailLevelSelector"
                                 Grid.Column="1"
+                                AutomationProperties.Name="Minimum log level"
+                                SelectionChanged="OnLevelChanged">
+                                <SelectorBarItem
+                                    IsSelected="True"
+                                    Tag="0"
+                                    Text="All" />
+                                <SelectorBarItem Tag="2" Text="Warn+" />
+                                <SelectorBarItem Tag="3" Text="Error" />
+                            </SelectorBar>
+                            <ToggleButton
+                                Grid.Column="3"
+                                Content="Timestamps"
+                                IsChecked="{x:Bind ViewModel.ShowTimestamps, Mode=TwoWay}"
+                                ToolTipService.ToolTip="Show/hide timestamps in log lines" />
+                            <ToggleButton
+                                x:Name="ServicesWrapToggle"
+                                Grid.Column="4"
+                                Content="Wrap"
+                                IsChecked="False"
+                                ToolTipService.ToolTip="Wrap long lines" />
+                            <Button
+                                Grid.Column="5"
                                 Click="OnDownloadLogsClick"
                                 Content="Download logs"
                                 ToolTipService.ToolTip="Save this service's buffered logs to a .log file" />
-                            <ComboBox
-                                Grid.Column="2"
-                                Width="170"
-                                AutomationProperties.Name="Minimum log level"
-                                SelectedIndex="{x:Bind ViewModel.LogLevelIndex, Mode=TwoWay}"
-                                ToolTipService.ToolTip="Filter log lines by severity">
-                                <ComboBoxItem Content="All levels" />
-                                <ComboBoxItem Content="Info and above" />
-                                <ComboBoxItem Content="Warnings and above" />
-                                <ComboBoxItem Content="Errors only" />
-                            </ComboBox>
-                            <TextBox
-                                Grid.Column="3"
-                                Width="240"
-                                PlaceholderText="Filter logs"
-                                TextChanged="OnFilterTextChanged" />
                         </Grid>
 
                         <Border
-                            Grid.Row="2"
+                            x:Name="DetailLogsSurface"
+                            Grid.Row="3"
                             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             BorderThickness="1"
@@ -591,29 +1077,6 @@
                                     </ListView.ItemTemplate>
                                 </ListView>
 
-                                <ToggleButton
-                                    x:Name="ServicesWrapToggle"
-                                    Margin="0,8,8,0"
-                                    Padding="6"
-                                    HorizontalAlignment="Right"
-                                    VerticalAlignment="Top"
-                                    AutomationProperties.Name="Wrap long lines"
-                                    Background="Transparent"
-                                    BorderThickness="0"
-                                    IsChecked="False"
-                                    ToolTipService.ToolTip="Wrap long lines">
-                                    <Path
-                                        Width="18"
-                                        Height="18"
-                                        Data="M1.5,4 L16.5,4 M1.5,9 L13,9 A2.5,2.5 0 0 1 13,14 L7,14 M9,12 L7,14 L9,16 M1.5,14 L5,14"
-                                        Stretch="Uniform"
-                                        Stroke="{ThemeResource TextFillColorPrimaryBrush}"
-                                        StrokeEndLineCap="Round"
-                                        StrokeLineJoin="Round"
-                                        StrokeStartLineCap="Round"
-                                        StrokeThickness="1.6" />
-                                </ToggleButton>
-
                                 <TextBlock
                                     Margin="16"
                                     HorizontalAlignment="Center"
@@ -623,35 +1086,82 @@
                                     Visibility="{x:Bind ViewModel.IsLogEmpty, Mode=OneWay}" />
                             </Grid>
                         </Border>
+
+                        <Border
+                            x:Name="DetailPlaceholder"
+                            Grid.Row="3"
+                            Margin="0,12,0,0"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Visibility="Collapsed">
+                            <TextBlock
+                                x:Name="DetailPlaceholderText"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Border>
                     </Grid>
                 </Grid>
             </Grid>
         </NavigationView>
 
-        <!--  Status bar  -->
+        <!--  [7] Status bar  -->
         <Border
             Grid.Row="1"
             Padding="16,8"
             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
             BorderThickness="0,1,0,0">
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="16">
+            <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="16">
+                <Ellipse
+                    Width="8"
+                    Height="8"
+                    VerticalAlignment="Center"
+                    Fill="{ThemeResource SystemFillColorSuccessBrush}"
+                    Visibility="{x:Bind ViewModel.IsDockerConnected, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                <Ellipse
+                    Width="8"
+                    Height="8"
+                    VerticalAlignment="Center"
+                    Fill="{ThemeResource SystemFillColorCriticalBrush}"
+                    Visibility="{x:Bind local:MainPage.VisibleIfFalse(ViewModel.IsDockerConnected), Mode=OneWay}" />
                 <TextBlock
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="{x:Bind ViewModel.DockerConnectionText, Mode=OneWay}" />
+                <TextBlock
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="{x:Bind ViewModel.ProjectName, Mode=OneWay}" />
+                <TextBlock
+                    Grid.Column="3"
+                    VerticalAlignment="Center"
                     FontSize="12"
                     Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
                     TextTrimming="CharacterEllipsis" />
                 <TextBlock
-                    Grid.Column="1"
+                    Grid.Column="4"
+                    VerticalAlignment="Center"
                     FontSize="12"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="{x:Bind ViewModel.ActiveWorkspace.Name, Mode=OneWay}" />
+                    Text="{x:Bind ViewModel.ShownServicesText, Mode=OneWay}" />
                 <TextBlock
-                    Grid.Column="2"
-                    MaxWidth="520"
+                    Grid.Column="5"
+                    VerticalAlignment="Center"
                     FontSize="12"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="{x:Bind ViewModel.ConfigPath, Mode=OneWay}"
-                    TextTrimming="CharacterEllipsis"
-                    ToolTipService.ToolTip="{x:Bind ViewModel.ConfigPath, Mode=OneWay}" />
+                    Text="{x:Bind ViewModel.DashboardLineCountText, Mode=OneWay}" />
+                <TextBlock
+                    Grid.Column="6"
+                    VerticalAlignment="Center"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="{x:Bind ViewModel.DashboardAutoScrollText, Mode=OneWay}" />
             </Grid>
         </Border>
     </Grid>

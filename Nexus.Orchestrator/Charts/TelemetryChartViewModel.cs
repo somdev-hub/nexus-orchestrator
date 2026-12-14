@@ -1,18 +1,12 @@
-using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Linq;
+using System.Globalization;
 using LiveChartsCore;
-using LiveChartsCore.Drawing;
-using LiveChartsCore.Kernel;
+using LiveChartsCore.Defaults;
 using LiveChartsCore.Kernel.Sketches;
 using LiveChartsCore.SkiaSharpView;
 using LiveChartsCore.SkiaSharpView.Painting;
 using LiveChartsCore.SkiaSharpView.SKCharts;
-using LiveChartsCore.SkiaSharpView.WinUI;
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Media;
 using Nexus.Orchestrator.Mvvm;
 using SkiaSharp;
 
@@ -20,33 +14,81 @@ namespace Nexus.Orchestrator.Charts;
 
 /// <summary>
 /// View model for a reusable telemetry line chart. Holds the LiveCharts2 series, axes,
-/// and theme-aware paints. All chart configuration lives here so CPU and Memory cards
-/// share the same code.
+/// and theme-aware paints. All chart configuration lives here so every metric card shares
+/// the same behaviour: a timeline X axis (oldest left, newest right), a metric-specific
+/// Y axis and a bounded rolling window.
 /// </summary>
 public sealed class TelemetryChartViewModel : ObservableObject
 {
 	private const int MaxSamples = 60;
 
+	private static readonly SKColor DefaultAccent = new(155, 89, 182, 255);
+	private static readonly SKColor DefaultText = new(150, 150, 150, 230);
+
+	private static readonly long[] TimeStepTicks = BuildTimeSteps();
+
 	private readonly ObservableCollection<ISeries> _series = new();
 	private readonly ObservableCollection<ICartesianAxis> _xAxes = new();
 	private readonly ObservableCollection<ICartesianAxis> _yAxes = new();
-	private readonly LiveChartsCore.Measure.Margin _drawMargin = new(30, 10, 10, 28);
+	private readonly LineSeries<DateTimePoint> _lineSeries;
+	private readonly DateTimeAxis _xAxis;
+	private IReadOnlyList<DateTimePoint> _currentPoints = Array.Empty<DateTimePoint>();
+	private readonly Axis _yAxis;
+	private readonly IChartTooltip _tooltip;
+	private readonly LiveChartsCore.Measure.Margin _drawMargin = new(4, 8, 12, 4);
 	private readonly Thickness _margin = new(0);
 	private readonly TimeSpan _animationsSpeed = TimeSpan.FromMilliseconds(300);
-	private readonly string _automationName;
 
-	private ISeries? _lineSeries;
-	private IChartTooltip? _tooltip;
+	private string _automationName;
+	private string _emptyMessage = "No telemetry samples yet";
 	private string _unitLabel = string.Empty;
-	private Func<double, string>? _yFormatter;
-	private double _yMaxLimit = 100;
-	private bool _yMinLimitZero = true;
+	private string _format = "0.#";
+	private string _xLabelFormat = "HH:mm:ss";
+	private bool _isPercent;
+	private bool _hasSamples;
+	private double _headroomFactor = 1.25;
+	private double _currentMaxValue;
+	private int _maxTimeIntervals = 4;
 
 	public TelemetryChartViewModel(string automationName)
 	{
-		_automationName = automationName;
-		InitializeAxes();
-		InitializeTooltip();
+		_automationName = string.IsNullOrWhiteSpace(automationName) ? "Telemetry chart" : automationName;
+
+		_lineSeries = new LineSeries<DateTimePoint>
+		{
+			Name = "Value",
+			Values = Array.Empty<DateTimePoint>(),
+			GeometrySize = 0,
+			LineSmoothness = 0,
+			GeometryFill = null,
+			GeometryStroke = null,
+			Stroke = new SolidColorPaint { Color = DefaultAccent, StrokeThickness = 2 },
+			Fill = new SolidColorPaint { Color = DefaultAccent.WithAlpha(38) }
+		};
+		_series.Add(_lineSeries);
+
+		_xAxis = new DateTimeAxis(TimeSpan.FromSeconds(1), FormatXLabel)
+		{
+			MinStep = TimeSpan.FromSeconds(15).Ticks,
+			LabelsPaint = new SolidColorPaint { Color = DefaultText },
+			TextSize = 11,
+			SeparatorsPaint = null
+		};
+		_xAxes.Add(_xAxis);
+
+		_yAxis = new Axis
+		{
+			Labeler = FormatYLabel,
+			MinLimit = 0,
+			MaxLimit = 100,
+			MinStep = 20,
+			LabelsPaint = new SolidColorPaint { Color = DefaultText },
+			SeparatorsPaint = new SolidColorPaint { Color = DefaultText.WithAlpha(40), StrokeThickness = 1 },
+			TextSize = 11
+		};
+		_yAxes.Add(_yAxis);
+
+		_tooltip = new SKDefaultTooltip();
 	}
 
 	public ObservableCollection<ISeries> Series => _series;
@@ -56,180 +98,267 @@ public sealed class TelemetryChartViewModel : ObservableObject
 	public Thickness Margin => _margin;
 	public TimeSpan AnimationsSpeed => _animationsSpeed;
 	public IChartTooltip? Tooltip => _tooltip;
-	public string AutomationName => _automationName;
+
+	public string AutomationName
+	{
+		get => _automationName;
+		set => SetProperty(ref _automationName, value);
+	}
+
+	/// <summary>Text shown on the chart surface while it has no usable samples.</summary>
+	public string EmptyMessage
+	{
+		get => _emptyMessage;
+		set => SetProperty(ref _emptyMessage, value);
+	}
+
+	public bool HasSamples => _hasSamples;
+
+	public Visibility EmptyVisibility => _hasSamples ? Visibility.Collapsed : Visibility.Visible;
 
 	/// <summary>Configures the chart for a metric with a fixed 0-100 range (e.g. CPU %).</summary>
-	public void ConfigurePercent(string unitLabel = "%")
+	public void ConfigurePercent(string unitLabel = "%", string format = "0.#")
 	{
-		Configure(unitLabel, isPercent: true);
+		Configure(unitLabel, isPercent: true, format);
 	}
 
 	/// <summary>Configures the chart for a metric with auto-scaled Y (e.g. Memory MB).</summary>
-	public void ConfigureAuto(string unitLabel = " MB", double headroomFactor = 1.25)
+	public void ConfigureAuto(string unitLabel = " MB", string format = "0.#", double headroomFactor = 1.25)
 	{
-		Configure(unitLabel, isPercent: false, headroomFactor: headroomFactor);
+		Configure(unitLabel, isPercent: false, format, headroomFactor);
 	}
 
-	/// <summary>Configures the chart Y-axis for either fixed percent range or auto-scaled range.</summary>
-	public void Configure(string unitLabel, bool isPercent, double headroomFactor = 1.25)
+	/// <summary>Configures the chart Y-axis for either a fixed percent range or an auto-scaled range.</summary>
+	public void Configure(string unitLabel, bool isPercent, string? format = null, double headroomFactor = 1.25)
 	{
-		_unitLabel = unitLabel;
-		_yFormatter = v => $"{v:0.#}{unitLabel}";
-		_yMinLimitZero = true;
+		_unitLabel = unitLabel ?? string.Empty;
+		_isPercent = isPercent;
+		_headroomFactor = headroomFactor > 0 ? headroomFactor : 1.25;
+
+		if (!string.IsNullOrWhiteSpace(format))
+		{
+			_format = format;
+		}
 
 		if (isPercent)
 		{
-			_yMaxLimit = 100;
+			// 0-100% with four intervals; keeps labels readable at the compact service-chart height.
+			_yAxis.MinLimit = 0;
+			_yAxis.MaxLimit = 100;
+			_yAxis.MinStep = 25;
+		}
+		else if (_currentMaxValue > 0)
+		{
+			var step = NiceStep(_currentMaxValue * _headroomFactor / 4);
+			_yAxis.MinLimit = 0;
+			_yAxis.MaxLimit = step * 4;
+			_yAxis.MinStep = step;
 		}
 		else
 		{
-			_yMaxLimit = 0; // auto-scaled from data
+			// Fallback grid for an empty chart, wide enough to avoid overlapping labels.
+			_yAxis.MinLimit = 0;
+			_yAxis.MaxLimit = 4;
+			_yAxis.MinStep = 1;
 		}
 
-		UpdateYAxis();
+		_yAxis.Labeler = FormatYLabel;
 	}
 
-	/// <summary>Replaces the series data with a rolling window of samples.</summary>
+	/// <summary>Replaces the series data with an ascending, bounded rolling window of samples.</summary>
 	public void SetSamples(IReadOnlyList<(DateTimeOffset Time, double? Value)> samples)
 	{
-		if (_lineSeries is not LineSeries<double> line)
-		{
-			line = new LineSeries<double>
-			{
-				Name = _unitLabel,
-				GeometrySize = 0,
-				Stroke = new SolidColorPaint { Color = GetAccentColor(), StrokeThickness = 2 },
-				Fill = new SolidColorPaint { Color = GetAccentColor().WithAlpha((byte)38) },
-				GeometryFill = null,
-				LineSmoothness = 0,
-			};
-			_lineSeries = line;
-			_series.Clear();
-			_series.Add(line);
-		}
-
-		// Skip the first sample if it is 0/uninitialized to avoid a startup spike.
-		var filtered = samples.Skip(1).ToList();
-
-		// Keep only the last MaxSamples points (rolling window).
-		var window = filtered.Count > MaxSamples
-			? filtered.Skip(filtered.Count - MaxSamples).ToList()
-			: filtered;
-
-		line.Values = window
-			.Select(s => (double)(s.Value ?? 0))
+		var window = samples
+			.Where(sample => sample.Value is double value &&
+				!double.IsNaN(value) &&
+				!double.IsInfinity(value))
+			.OrderBy(sample => sample.Time)
 			.ToList();
 
-		UpdateXAxis(window.Select(s => s.Time));
-		UpdateYAxisFromData(window.Select(s => s.Value ?? 0));
+		if (window.Count > MaxSamples)
+		{
+			window = window.Skip(window.Count - MaxSamples).ToList();
+		}
+
+		var points = window
+			.Select(sample => new DateTimePoint(sample.Time.LocalDateTime, sample.Value!.Value))
+			.ToList();
+
+		_lineSeries.Values = points;
+		_currentPoints = points;
+		_currentMaxValue = points.Count == 0 ? 0 : points.Max(point => point.Value ?? 0);
+
+		UpdateXAxis(points);
+		Configure(_unitLabel, _isPercent, _format, _headroomFactor);
+
+		if (_hasSamples != (points.Count > 0))
+		{
+			_hasSamples = points.Count > 0;
+			OnPropertyChanged(nameof(HasSamples), nameof(EmptyVisibility));
+		}
+	}
+
+	/// <summary>
+	/// Adjusts the number of time-axis labels to the available chart width so narrow service
+	/// charts do not crowd or overlap their timestamps.
+	/// </summary>
+	public void SetViewportWidth(double width)
+	{
+		if (width <= 0 || double.IsNaN(width) || double.IsInfinity(width))
+		{
+			return;
+		}
+
+		var intervals = width < 260 ? 2 : width < 420 ? 3 : 4;
+		if (intervals == _maxTimeIntervals)
+		{
+			return;
+		}
+
+		_maxTimeIntervals = intervals;
+		UpdateXAxis(_currentPoints);
 	}
 
 	/// <summary>Re-applies theme-aware colors when the actual theme changes.</summary>
-	public void ApplyTheme(ElementTheme theme)
+	public void ApplyTheme(SKColor accentColor, SKColor textColor)
 	{
-		if (_lineSeries is LineSeries<double> line)
+		_lineSeries.Stroke = new SolidColorPaint { Color = accentColor, StrokeThickness = 2 };
+		_lineSeries.Fill = new SolidColorPaint { Color = accentColor.WithAlpha(38) };
+
+		_xAxis.LabelsPaint = new SolidColorPaint { Color = textColor };
+		_yAxis.LabelsPaint = new SolidColorPaint { Color = textColor };
+		_yAxis.SeparatorsPaint = new SolidColorPaint { Color = textColor.WithAlpha(40), StrokeThickness = 1 };
+	}
+
+	private string FormatYLabel(double value) =>
+		value.ToString(_format, CultureInfo.CurrentCulture) + _unitLabel;
+
+	private string FormatXLabel(DateTime value) =>
+		value.ToString(_xLabelFormat, CultureInfo.CurrentCulture);
+
+	private void UpdateXAxis(IReadOnlyList<DateTimePoint> points)
+	{
+		if (points.Count == 0)
 		{
-			line.Stroke = new SolidColorPaint { Color = GetAccentColor(), StrokeThickness = 2 };
-			line.Fill = new SolidColorPaint { Color = GetAccentColor().WithAlpha((byte)38) };
+			// Keep an intentional, empty one-minute window with a readable tick count
+			// instead of letting the axis collapse into overlapping labels.
+			var now = DateTime.Now.Ticks;
+			var emptyStep = NiceTimeStep(TimeSpan.FromMinutes(1).Ticks / Math.Max(1, _maxTimeIntervals));
+			_xAxis.MinStep = emptyStep;
+			_xAxis.MinLimit = FloorToStep(now - TimeSpan.FromMinutes(1).Ticks, emptyStep);
+			_xAxis.MaxLimit = CeilToStep(now, emptyStep);
+			_xLabelFormat = emptyStep >= TimeSpan.FromMinutes(1).Ticks ? "HH:mm" : "HH:mm:ss";
+			return;
 		}
-		UpdateAxesColors(theme);
-	}
 
-	private void InitializeAxes()
-	{
-		// X axis: time labels, few ticks.
-		var xAxis = new DateTimeAxis(TimeSpan.FromSeconds(1), value => value.ToString("HH:mm:ss"))
+		var first = points[0].DateTime.Ticks;
+		var last = points[^1].DateTime.Ticks;
+
+		long min;
+		long max;
+
+		if (first == last)
 		{
-			MinLimit = double.NaN,
-			MaxLimit = double.NaN,
-			LabelsPaint = new SolidColorPaint { Color = GetTextColor(ElementTheme.Default).WithAlpha((byte)153) },
-		};
-		_xAxes.Add(xAxis);
-
-		// Y axis: configured by ConfigurePercent/ConfigureAuto.
-		var yAxis = new Axis
-		{
-			Labeler = _yFormatter ?? (v => $"{v:0.#}"),
-			MinLimit = 0,
-			MaxLimit = 100,
-			LabelsPaint = new SolidColorPaint { Color = GetTextColor(ElementTheme.Default).WithAlpha((byte)153) },
-		};
-		_yAxes.Add(yAxis);
-	}
-
-	private void InitializeTooltip()
-	{
-		_tooltip = new SKDefaultTooltip();
-	}
-
-	private void UpdateXAxis(IEnumerable<DateTimeOffset> times)
-	{
-		var timeList = times.ToList();
-		if (timeList.Count == 0) return;
-
-		var xAxis = (DateTimeAxis)_xAxes[0];
-		xAxis.MinLimit = timeList.First().ToUnixTimeSeconds();
-		xAxis.MaxLimit = timeList.Last().ToUnixTimeSeconds();
-
-		// Show at most 5 ticks.
-		var tickCount = Math.Min(5, timeList.Count);
-		var ticks = new ObservableCollection<double>();
-		for (int i = 0; i < tickCount; i++)
-		{
-			var idx = (int)Math.Round((double)i * (timeList.Count - 1) / Math.Max(1, tickCount - 1));
-			ticks.Add(timeList[idx].ToUnixTimeSeconds());
+			// A single point still needs a window, otherwise the axis collapses.
+			min = first - TimeSpan.FromSeconds(15).Ticks;
+			max = last + TimeSpan.FromSeconds(15).Ticks;
 		}
-		xAxis.MinStep = (timeList.Last().ToUnixTimeSeconds() - timeList.First().ToUnixTimeSeconds()) / Math.Max(1, tickCount - 1);
-	}
-
-	private void UpdateYAxis()
-	{
-		var yAxis = (Axis)_yAxes[0];
-		yAxis.MinLimit = _yMinLimitZero ? 0 : double.NaN;
-		yAxis.MaxLimit = _yMaxLimit > 0 ? _yMaxLimit : double.NaN;
-		yAxis.Labeler = _yFormatter ?? (v => $"{v:0.#}");
-	}
-
-	private void UpdateYAxisFromData(IEnumerable<double> values)
-	{
-		var valueList = values.Where(v => !double.IsNaN(v) && !double.IsInfinity(v)).ToList();
-		if (valueList.Count == 0 || _yMaxLimit > 0) return;
-
-		var max = valueList.Max();
-		var headroom = max * 1.25;
-		var yAxis = (Axis)_yAxes[0];
-		yAxis.MaxLimit = headroom > 0 ? headroom : 100;
-	}
-
-	private void UpdateAxesColors(ElementTheme theme)
-	{
-		var textColor = GetTextColor(theme).WithAlpha((byte)153);
-		foreach (var axis in _xAxes.Concat<ICartesianAxis>(_yAxes))
+		else
 		{
-			if (axis is Axis a)
-				a.LabelsPaint = new SolidColorPaint { Color = textColor };
-			else if (axis is DateTimeAxis da)
-				da.LabelsPaint = new SolidColorPaint { Color = textColor };
+			var pad = Math.Max(TimeSpan.FromSeconds(2).Ticks, (last - first) / 30);
+			min = first - pad;
+			max = last + pad;
 		}
+
+		var span = Math.Max(TimeSpan.FromSeconds(1).Ticks, max - min);
+		var step = NiceTimeStep(span / (double)_maxTimeIntervals);
+
+		// Snap the window to whole tick intervals so labels land at even timestamps and
+		// the visible tick count matches the chosen density.
+		min = FloorToStep(min, step);
+		max = CeilToStep(max, step);
+		if (max <= min)
+		{
+			max = min + step;
+		}
+
+		_xLabelFormat = step >= TimeSpan.FromDays(1).Ticks
+			? "MMM d"
+			: step >= TimeSpan.FromMinutes(1).Ticks
+				? "HH:mm"
+				: "HH:mm:ss";
+
+		_xAxis.MinStep = step;
+		_xAxis.MinLimit = min;
+		_xAxis.MaxLimit = max;
 	}
 
-	private static SKColor GetAccentColor()
+	private static long FloorToStep(long value, long step)
 	{
-		// Use the WinUI accent color equivalent.
-		return new SKColor(0, 120, 212, 255);
+		var remainder = value % step;
+		return remainder < 0 ? value - (remainder + step) : value - remainder;
 	}
 
-	private static SKColor GetTextColor(ElementTheme theme)
+	private static long CeilToStep(long value, long step)
 	{
-		return theme == ElementTheme.Dark
-			? new SKColor(220, 220, 220, 255)
-			: new SKColor(60, 60, 60, 255);
+		var remainder = value % step;
+		return remainder == 0 ? value : value + (step - remainder);
 	}
 
-	private static SKColor GetSurfaceColor(ElementTheme theme)
+	private static double NiceStep(double value)
 	{
-		return theme == ElementTheme.Dark
-			? new SKColor(45, 45, 45, 255)
-			: new SKColor(245, 245, 245, 255);
+		if (value <= 0)
+		{
+			return 1;
+		}
+
+		var magnitude = Math.Pow(10, Math.Floor(Math.Log10(value)));
+		var scaled = value / magnitude;
+		var nice = scaled <= 1 ? 1 : scaled <= 2 ? 2 : scaled <= 2.5 ? 2.5 : scaled <= 5 ? 5 : 10;
+		return nice * magnitude;
+	}
+
+	private static long NiceTimeStep(double ticks)
+	{
+		if (ticks <= 0)
+		{
+			return TimeSpan.FromSeconds(1).Ticks;
+		}
+
+		foreach (var step in TimeStepTicks)
+		{
+			if (step >= ticks)
+			{
+				return step;
+			}
+		}
+
+		return TimeSpan.FromDays(1).Ticks;
+	}
+
+	private static long[] BuildTimeSteps()
+	{
+		TimeSpan[] steps =
+		[
+			TimeSpan.FromSeconds(1),
+			TimeSpan.FromSeconds(2),
+			TimeSpan.FromSeconds(5),
+			TimeSpan.FromSeconds(10),
+			TimeSpan.FromSeconds(15),
+			TimeSpan.FromSeconds(30),
+			TimeSpan.FromMinutes(1),
+			TimeSpan.FromMinutes(2),
+			TimeSpan.FromMinutes(5),
+			TimeSpan.FromMinutes(10),
+			TimeSpan.FromMinutes(15),
+			TimeSpan.FromMinutes(30),
+			TimeSpan.FromHours(1),
+			TimeSpan.FromHours(2),
+			TimeSpan.FromHours(6),
+			TimeSpan.FromHours(12),
+			TimeSpan.FromDays(1)
+		];
+
+		return steps.Select(step => step.Ticks).ToArray();
 	}
 }

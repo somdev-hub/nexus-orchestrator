@@ -3,10 +3,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
-using System.Collections.Generic;
 using System.Text;
 using Windows.UI;
-using Windows.UI.Text;
 
 namespace Nexus.Orchestrator.Views;
 

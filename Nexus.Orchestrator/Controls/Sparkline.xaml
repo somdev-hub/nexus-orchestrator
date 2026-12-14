@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Nexus.Orchestrator.Controls.Sparkline"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    d:DesignHeight="24"
+    d:DesignWidth="120">
+
+    <Viewbox
+        HorizontalAlignment="Left"
+        VerticalAlignment="Center"
+        Stretch="Uniform"
+        StretchDirection="DownOnly">
+        <Path
+            x:Name="SparkPath"
+            Width="1"
+            Height="1"
+            Data="{x:Bind Geometry, Mode=OneWay}"
+            Stroke="{ThemeResource TextFillColorSecondaryBrush}"
+            StrokeThickness="0.08"
+            StrokeLineJoin="Round"
+            StrokeStartLineCap="Round"
+            StrokeEndLineCap="Round" />
+    </Viewbox>
+</UserControl>

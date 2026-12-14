@@ -44,9 +44,9 @@
             <charts:MetricCard
                 Grid.Column="2"
                 Glyph="&#xE74E;"
-                Value="{x:Bind ViewModel.UnhealthyServices, Mode=OneWay}"
-                Label="Unhealthy"
-                Subtitle="Services not reporting UP" />
+                Value="{x:Bind ViewModel.NeedAttentionServices, Mode=OneWay}"
+                Label="Need attention"
+                Subtitle="Degraded or down" />
         </Grid>
 
         <!--  Charts row  -->
@@ -67,15 +67,29 @@
                 AutomationProperties.Name="CPU usage chart">
 
                 <Grid RowDefinitions="Auto,*">
-                    <TextBlock
-                        Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                        Text="CPU %" />
+                    <Grid
+                        ColumnDefinitions="Auto,*"
+                        ColumnSpacing="8">
+                        <TextBlock
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                            Text="CPU %" />
+                        <TextBlock
+                            Grid.Column="1"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            HorizontalAlignment="Right"
+                            Text="{x:Bind CpuValue, Mode=OneWay}" />
+                    </Grid>
                     <charts:TelemetryChart
                         Grid.Row="1"
                         x:Name="CpuChart"
-                        MetricLabel="CPU %"
+                        AutomationName="Aggregate CPU usage chart"
+                        EmptyMessage="Waiting for CPU samples across services"
+                        Format="0.#"
                         IsPercent="True"
+                        MetricLabel="CPU %"
+                        UnitLabel="%"
                         Margin="0,8,0,0" />
                 </Grid>
             </Border>
@@ -91,15 +105,29 @@
                 AutomationProperties.Name="Memory usage chart">
 
                 <Grid RowDefinitions="Auto,*">
-                    <TextBlock
-                        Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                        Text="Memory MB" />
+                    <Grid
+                        ColumnDefinitions="Auto,*"
+                        ColumnSpacing="8">
+                        <TextBlock
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                            Text="Memory MB" />
+                        <TextBlock
+                            Grid.Column="1"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            HorizontalAlignment="Right"
+                            Text="{x:Bind MemoryValue, Mode=OneWay}" />
+                    </Grid>
                     <charts:TelemetryChart
                         Grid.Row="1"
                         x:Name="MemoryChart"
-                        MetricLabel="Memory MB"
+                        AutomationName="Aggregate memory usage chart"
+                        EmptyMessage="Waiting for memory samples across services"
+                        Format="0.#"
                         IsPercent="False"
+                        MetricLabel="Memory MB"
+                        UnitLabel=" MB"
                         Margin="0,8,0,0" />
                 </Grid>
             </Border>
