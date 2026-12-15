@@ -40,6 +40,7 @@
   <ItemGroup>
     <!-- Pinned versions (the template used floating "*" references). -->
     <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.3.261208" />
+    <PackageReference Include="CommunityToolkit.WinUI.UI.Controls.Layout" Version="7.1.2" />
     <PackageReference Include="LiveChartsCore.SkiaSharpView.WinUI" Version="2.2.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.16" />

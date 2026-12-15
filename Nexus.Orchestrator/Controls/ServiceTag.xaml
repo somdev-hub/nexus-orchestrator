@@ -42,5 +42,12 @@
                 FontWeight="SemiBold"
                 TextTrimming="CharacterEllipsis" />
         </Border>
+
+        <TextBlock
+            x:Name="PlainText"
+            FontFamily="Cascadia Mono,Consolas"
+            FontSize="12"
+            TextTrimming="CharacterEllipsis"
+            Visibility="Collapsed" />
     </Grid>
 </UserControl>

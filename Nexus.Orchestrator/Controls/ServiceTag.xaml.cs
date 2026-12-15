@@ -14,7 +14,10 @@ public enum ServiceTagVariant
     Tag,
 
     /// <summary>Tinted bar used as a split-pane header.</summary>
-    Header
+    Header,
+
+    /// <summary>Bare service id in the identity colour, used inside a log row.</summary>
+    Text
 }
 
 /// <summary>
@@ -94,6 +97,7 @@ public sealed partial class ServiceTag : UserControl
         Dot.Visibility = Variant == ServiceTagVariant.Dot ? Visibility.Visible : Visibility.Collapsed;
         TagBorder.Visibility = Variant == ServiceTagVariant.Tag ? Visibility.Visible : Visibility.Collapsed;
         HeaderBorder.Visibility = Variant == ServiceTagVariant.Header ? Visibility.Visible : Visibility.Collapsed;
+        PlainText.Visibility = Variant == ServiceTagVariant.Text ? Visibility.Visible : Visibility.Collapsed;
 
         Dot.Fill = foreground;
 
@@ -104,6 +108,9 @@ public sealed partial class ServiceTag : UserControl
         HeaderText.Text = name;
         HeaderText.Foreground = foreground;
         HeaderBorder.Background = tint;
+
+        PlainText.Text = name;
+        PlainText.Foreground = foreground;
 
         ToolTipService.SetToolTip(this, name);
         AutomationProperties.SetName(this, name);

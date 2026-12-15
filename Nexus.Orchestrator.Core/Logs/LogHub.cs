@@ -115,6 +115,10 @@ public sealed class LogHub : IAsyncDisposable
     /// <summary>Rolling 60-second error/warning counts, or <c>null</c> if none were seen yet.</summary>
     public LogStatsSnapshot? GetLogStats(string serviceId) => _store.GetStats(serviceId);
 
+    /// <summary>Rolling severity histogram (15 minutes by default) for one service.</summary>
+    public LogLevelTimelineSnapshot GetLogLevelTimeline(string serviceId, DateTimeOffset? now = null) =>
+        _store.GetLevelTimeline(serviceId, now);
+
     public IReadOnlyCollection<string> ServiceIds => _store.ServiceIds;
 
     public int TotalLineCount => _store.TotalLineCount;

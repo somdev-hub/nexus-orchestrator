@@ -36,6 +36,9 @@ public sealed class ServiceItemViewModel : ObservableObject
 
     public string Id => Definition.Id;
 
+    /// <summary>Stable identity color slot (0..5), set by MainViewModel after color allocation.</summary>
+    public int ColorSlot { get; internal set; }
+
     public string Name =>
         string.IsNullOrWhiteSpace(Definition.Name) ? Definition.Id : Definition.Name;
 

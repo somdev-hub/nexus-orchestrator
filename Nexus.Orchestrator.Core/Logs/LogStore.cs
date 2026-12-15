@@ -19,6 +19,9 @@ public sealed class LogStore
     private readonly ConcurrentDictionary<string, LogStatsCounter> _stats =
         new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly ConcurrentDictionary<string, LogLevelTimeline> _timelines =
+        new(StringComparer.OrdinalIgnoreCase);
+
     public LogStore(int perServiceCapacity = DefaultPerServiceCapacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(perServiceCapacity);
@@ -46,6 +49,10 @@ public sealed class LogStore
         _stats
             .GetOrAdd(line.ServiceId, _ => new LogStatsCounter())
             .Observe(line);
+
+        _timelines
+            .GetOrAdd(line.ServiceId, _ => new LogLevelTimeline())
+            .Observe(line, DateTimeOffset.UtcNow);
     }
 
     public IReadOnlyList<LogLine> GetServiceSnapshot(string serviceId) =>
@@ -126,6 +133,19 @@ public sealed class LogStore
             ? counter.Snapshot(DateTimeOffset.UtcNow)
             : null;
 
+    /// <summary>
+    /// Rolling severity histogram for one service. Services that never produced a line get an
+    /// all-zero window so the UI can still draw a time axis.
+    /// </summary>
+    public LogLevelTimelineSnapshot GetLevelTimeline(string serviceId, DateTimeOffset? now = null)
+    {
+        var timestamp = now ?? DateTimeOffset.UtcNow;
+
+        return _timelines.TryGetValue(serviceId, out var timeline)
+            ? timeline.Snapshot(timestamp)
+            : LogLevelTimeline.Empty(timestamp);
+    }
+
     public void Clear(string serviceId)
     {
         if (_buffers.TryGetValue(serviceId, out var buffer))
@@ -136,6 +156,11 @@ public sealed class LogStore
         if (_stats.TryGetValue(serviceId, out var stats))
         {
             stats.Reset();
+        }
+
+        if (_timelines.TryGetValue(serviceId, out var timeline))
+        {
+            timeline.Reset();
         }
     }
 
@@ -149,6 +174,11 @@ public sealed class LogStore
         foreach (var stats in _stats.Values)
         {
             stats.Reset();
+        }
+
+        foreach (var timeline in _timelines.Values)
+        {
+            timeline.Reset();
         }
     }
 }

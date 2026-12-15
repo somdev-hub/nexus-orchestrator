@@ -1,5 +1,7 @@
+using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -20,6 +22,12 @@ namespace Nexus.Orchestrator;
 
 public sealed partial class MainPage : Page
 {
+    /// <summary>Toolbar width that still fits mode tabs, level tabs and four actions on one line.</summary>
+    private const double ToolbarSingleLineWidth = 980;
+
+    /// <summary>Toolbar width that still fits the level tabs and actions on a second line.</summary>
+    private const double ToolbarTwoRowWidth = 580;
+
     private ScrollViewer? _logScroll;
     private bool _followTail = true;
     private bool _scrollQueued;
@@ -27,10 +35,23 @@ public sealed partial class MainPage : Page
 
     private bool _syncingLevel;
     private bool _syncingTelemetry;
+    private bool _syncingLogMode;
 
     private ScrollViewer? _dashboardLogScroll;
     private bool _dashboardScrollQueued;
     private bool _dashboardScrollHooked;
+
+    /// <summary>Per-pane scroll viewers for Split mode, keyed by pane index.</summary>
+    private readonly Dictionary<int, ScrollViewer> _splitPaneScrolls = new();
+
+    /// <summary>Per-card log-list hooks for the Services view, keyed by card.</summary>
+    private readonly Dictionary<ServiceLogCardViewModel, ServiceCardHooks> _serviceCardHooks = new();
+
+    /// <summary>Log lists with a wrap pass already queued, so streaming lines do not queue one per row.</summary>
+    private readonly HashSet<ListView> _wrapPassQueued = new();
+
+    /// <summary>Per-pane watchers that keep a Split card's rows wrapped and its tail anchored.</summary>
+    private readonly Dictionary<LogPaneViewModel, PaneHooks> _paneHooks = new();
 
     private MenuFlyout? _serviceRailMenu;
     private MenuFlyoutItem? _serviceRailStartItem;
@@ -64,6 +85,7 @@ public sealed partial class MainPage : Page
         ServiceTelemetryHost.Content = new ServiceTelemetryView(ViewModel);
         SyncTelemetrySelector();
         SyncLevelSelectors();
+        SyncLogModeSelector();
 
         // Catch every path that flips the toggle, including UI Automation.
         ServicesWrapToggle.RegisterPropertyChangedCallback(
@@ -82,6 +104,178 @@ public sealed partial class MainPage : Page
         DashboardLogList.Loaded += OnDashboardLogListLoaded;
         DashboardLogList.SizeChanged += OnDashboardLogListSizeChanged;
         DashboardLogList.ContainerContentChanging += OnDashboardLogContainerContentChanging;
+
+        // Services cards must be exactly as wide as the surface; see SyncServiceRepeaterWidth.
+        DashboardServiceScroll.SizeChanged += (_, _) => SyncServiceRepeaterWidth();
+
+        // Split cards live in a wrapping uniform grid that has to be told the surface size.
+        DashboardSplitScroll.SizeChanged += (_, _) => SyncSplitLayout();
+        ViewModel.SplitPanes.CollectionChanged += OnSplitPanesChanged;
+
+        // Keep the log toolbar to one line while it fits, and stack it when it does not.
+        LogToolbar.SizeChanged += (_, e) => SyncToolbarLayout(e.NewSize.Width);
+    }
+
+    /// <summary>
+    /// Lays the log toolbar out for the available width. A single line needs roughly 980 px for
+    /// the mode tabs, level tabs and four actions; below that the controls move onto extra rows
+    /// instead of colliding or clipping at the right edge.
+    /// </summary>
+    private void SyncToolbarLayout(double width)
+    {
+        if (double.IsNaN(width) || width <= 0)
+        {
+            return;
+        }
+
+        var singleLine = width >= ToolbarSingleLineWidth;
+        var twoRows = !singleLine && width >= ToolbarTwoRowWidth;
+        EnsureToolbarRowCount(singleLine ? 1 : twoRows ? 2 : 6);
+
+        // The filter box keeps the whole width whenever the toolbar is stacked.
+        Grid.SetRow(FilterLogsBox, singleLine || twoRows ? 0 : 1);
+        Grid.SetColumn(FilterLogsBox, singleLine || twoRows ? 1 : 0);
+        Grid.SetColumnSpan(FilterLogsBox, singleLine || twoRows ? 1 : 7);
+        Grid.SetColumnSpan(DashboardLogModeSelector, singleLine || twoRows ? 1 : 7);
+
+        if (singleLine)
+        {
+            Grid.SetColumnSpan(JumpToLatestButton, 1);
+            Place(DashboardLevelSelector, 0, 2);
+            Place(PauseLogsButton, 0, 3);
+            Place(WrapLogsButton, 0, 4);
+            Place(ClearLogsButton, 0, 5);
+            Place(JumpToLatestButton, 0, 6);
+            return;
+        }
+
+        if (twoRows)
+        {
+            Grid.SetColumnSpan(JumpToLatestButton, 1);
+            Place(DashboardLevelSelector, 1, 0);
+            Place(PauseLogsButton, 1, 1);
+            Place(WrapLogsButton, 1, 2);
+            Place(ClearLogsButton, 1, 3);
+            Place(JumpToLatestButton, 1, 4);
+            return;
+        }
+
+        // Too narrow for one action row: level tabs, then the actions two per row. "Jump to
+        // latest" takes a row of its own so its label never clips in the narrowest window.
+        Place(DashboardLevelSelector, 2, 0);
+        Place(PauseLogsButton, 3, 0);
+        Place(WrapLogsButton, 3, 1);
+        Place(ClearLogsButton, 4, 0);
+        Place(JumpToLatestButton, 5, 0);
+
+        Grid.SetColumnSpan(JumpToLatestButton, 7);
+
+        static void Place(FrameworkElement element, int row, int column)
+        {
+            Grid.SetRow(element, row);
+            Grid.SetColumn(element, column);
+        }
+    }
+
+    private void EnsureToolbarRowCount(int rowCount)
+    {
+        if (LogToolbar.RowDefinitions.Count == rowCount)
+        {
+            return;
+        }
+
+        LogToolbar.RowDefinitions.Clear();
+        for (var i = 0; i < rowCount; i++)
+        {
+            LogToolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+    }
+
+    /// <summary>
+    /// Sizes the Split card grid. The repeater is pinned to the viewport (inside a horizontally
+    /// locked scroll viewer an <see cref="ItemsRepeater"/> would otherwise measure its cards
+    /// against an infinite width), and the row height is stretched so that two cards form a
+    /// balanced 2×2 block instead of leaving a stripe of dead space under the last row. Once the
+    /// rows no longer fit, the scroll viewer takes over.
+    /// </summary>
+    private void SyncSplitLayout()
+    {
+        if (!ViewModel.IsSplitMode)
+        {
+            return;
+        }
+
+        var width = DashboardSplitScroll.ViewportWidth;
+        if (width <= 0 || double.IsNaN(width))
+        {
+            width = DashboardSplitScroll.ActualWidth;
+        }
+
+        if (width <= 0 || double.IsNaN(width))
+        {
+            return;
+        }
+
+        DashboardSplitRepeater.Width = width;
+
+        var count = ViewModel.SplitPanes.Count;
+        if (count == 0)
+        {
+            return;
+        }
+
+        var columnGap = SplitPaneLayout.MinColumnSpacing;
+        var rowGap = SplitPaneLayout.MinRowSpacing;
+
+        // UniformGridLayout.Fill folds the same way: as many MinItemWidth columns as fit.
+        var columns = (int)Math.Floor((width + columnGap) / (SplitPaneLayout.MinItemWidth + columnGap));
+        columns = Math.Clamp(columns, 1, count);
+        var rows = (int)Math.Ceiling(count / (double)columns);
+
+        var viewport = DashboardSplitScroll.ViewportHeight;
+        if (viewport <= 0 || double.IsNaN(viewport))
+        {
+            viewport = DashboardSplitScroll.ActualHeight;
+        }
+
+        var height = SplitPaneLayout.MinItemHeight;
+        if (viewport > 0 && !double.IsNaN(viewport))
+        {
+            height = Math.Max(height, (viewport - rowGap * (rows - 1)) / rows);
+        }
+
+        if (Math.Abs(SplitPaneLayout.MinItemHeight - height) > 0.5)
+        {
+            SplitPaneLayout.MinItemHeight = height;
+        }
+    }
+
+    private void OnSplitPanesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (ViewModel.IsSplitMode)
+        {
+            DispatcherQueue.TryEnqueue(SyncSplitLayout);
+        }
+    }
+
+    /// <summary>
+    /// An <see cref="ItemsRepeater"/> inside the horizontally locked Services scroll viewer would
+    /// otherwise measure its cards against an infinite width, so the log tails run off the panel.
+    /// Pinning the repeater to the viewport keeps each card inside the surface.
+    /// </summary>
+    private void SyncServiceRepeaterWidth()
+    {
+        var width = DashboardServiceScroll.ViewportWidth;
+
+        if (width <= 0)
+        {
+            width = DashboardServiceScroll.ActualWidth;
+        }
+
+        if (width > 0 && !double.IsNaN(width))
+        {
+            DashboardServiceRepeater.Width = width;
+        }
     }
 
     public MainViewModel ViewModel { get; }
@@ -120,6 +314,7 @@ public sealed partial class MainPage : Page
     {
         ViewModel.Lines.CollectionChanged -= OnLinesChanged;
         ViewModel.DashboardLines.CollectionChanged -= OnDashboardLinesChanged;
+        ViewModel.SplitPanes.CollectionChanged -= OnSplitPanesChanged;
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ViewModel.CommandPaletteRequested -= OnCommandPaletteRequested;
 
@@ -140,27 +335,36 @@ public sealed partial class MainPage : Page
 
     private void OnLogModeChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (sender.SelectedItem is not SelectorBarItem item || item.Tag is not string mode)
+        if (_syncingLogMode ||
+            sender.SelectedItem is not SelectorBarItem item ||
+            item.Tag is not string mode)
         {
-            return;
-        }
-
-        if (string.Equals(mode, "Split", StringComparison.OrdinalIgnoreCase))
-        {
-            ViewModel.ShowSplitModeNotice();
-
-            if (DashboardLogModeSelector.Items
-                .OfType<SelectorBarItem>()
-                .FirstOrDefault(selectorItem => string.Equals(selectorItem.Tag as string, "Combined", StringComparison.OrdinalIgnoreCase)) is { } combined)
-            {
-                combined.IsSelected = true;
-            }
-
-            ViewModel.SetDashboardLogMode("Combined");
             return;
         }
 
         ViewModel.SetDashboardLogMode(mode);
+    }
+
+    /// <summary>Selects the log-mode segment that matches the (persisted) mode.</summary>
+    private void SyncLogModeSelector()
+    {
+        if (DashboardLogModeSelector is null)
+        {
+            return;
+        }
+
+        _syncingLogMode = true;
+        try
+        {
+            var wanted = ViewModel.DashboardLogMode;
+            DashboardLogModeSelector.SelectedItem = DashboardLogModeSelector.Items
+                .OfType<SelectorBarItem>()
+                .FirstOrDefault(item => string.Equals(item.Tag as string, wanted, StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            _syncingLogMode = false;
+        }
     }
 
     private void OnLevelChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -950,6 +1154,28 @@ public sealed partial class MainPage : Page
             DispatcherQueue.TryEnqueue(ApplyDashboardWrap);
         }
 
+        if (e.PropertyName == nameof(MainViewModel.DashboardLogMode))
+        {
+            SyncLogModeSelector();
+
+            // When switching into Split/Services mode, lay the cards out and show the tail.
+            if (ViewModel.IsSplitMode)
+            {
+                DispatcherQueue.TryEnqueue(
+                    () =>
+                    {
+                        SyncSplitLayout();
+                        ScrollSplitPanesToEnd();
+                    });
+            }
+
+            if (ViewModel.IsServicesMode)
+            {
+                ViewModel.EnsureServiceCards();
+                DispatcherQueue.TryEnqueue(ScrollServiceCardsToEnd);
+            }
+        }
+
         if (e.PropertyName == nameof(MainViewModel.LogLevelIndex))
         {
             SyncLevelSelectors();
@@ -1092,21 +1318,71 @@ public sealed partial class MainPage : Page
         }
     }
 
-    private void OnDashboardLogContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    private void OnDashboardLogContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args) =>
+        OnLogRowContainerChanging(sender, args);
+
+    /// <summary>
+    /// Applies the current wrap setting to a log row once its template content exists.
+    /// <see cref="ContainerContentChangingEventArgs"/> arrives before the row's visual tree is
+    /// realized (and recycled rows arrive already populated), so the wrap pass is deferred a
+    /// dispatcher tick: without it, every row appended while streaming keeps the default
+    /// no-wrap state and runs off the end of its card.
+    /// </summary>
+    private void OnLogRowContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        if (args.InRecycleQueue || args.ItemContainer is not ListViewItem container)
+        if (args.InRecycleQueue || args.ItemContainer is not ListViewItem container || sender is not ListView list)
         {
             return;
         }
 
-        if (LogTextWrap.FindDescendant<RichTextBlock>(container) is { } richText)
+        DispatcherQueue.TryEnqueue(() => ApplyLogRowWrap(container, list));
+    }
+
+    private void ApplyLogRowWrap(ListViewItem container, ListView list)
+    {
+        if (LogTextWrap.FindDescendant<RichTextBlock>(container) is not { } richText)
         {
-            var wrap = ViewModel.IsDashboardWordWrapEnabled;
-            richText.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
-            richText.MaxWidth = wrap
-                ? LogTextWrap.ComputeMaxWidth(DashboardLogList)
-                : double.PositiveInfinity;
+            return;
         }
+
+        var wrap = ViewModel.IsDashboardWordWrapEnabled;
+        richText.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        richText.MaxWidth = wrap
+            ? LogTextWrap.ComputeMaxWidth(list)
+            : double.PositiveInfinity;
+    }
+
+    /// <summary>
+    /// Re-runs the wrap pass for a card's log list after it received lines, once the new rows
+    /// exist. A single pass per batch keeps streaming cheap.
+    /// </summary>
+    private void QueueWrapPass(ListView list)
+    {
+        if (!_wrapPassQueued.Add(list))
+        {
+            return;
+        }
+
+        DispatcherQueue.TryEnqueue(
+            () =>
+            {
+                _wrapPassQueued.Remove(list);
+
+                // Touching the ScrollViewer attached properties before the ListView is loaded
+                // throws "Element not found"; Loaded applies the same pass anyway.
+                if (!list.IsLoaded)
+                {
+                    return;
+                }
+
+                ApplySplitPaneWrap(list);
+
+                // Re-wrapping changes row heights, so a tailing card has to re-anchor to the end.
+                if (list.DataContext is LogPaneViewModel { IsFollowing: true })
+                {
+                    ScrollSplitPaneToEnd(list);
+                }
+            });
     }
 
     private void OnDashboardLinesChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -1151,6 +1427,426 @@ public sealed partial class MainPage : Page
         }
 
         DashboardLogList.ScrollIntoView(ViewModel.DashboardLines[^1]);
+    }
+
+    /// <summary>
+    /// ItemsRepeater ElementPrepared: hook up per-pane scroll and follow behavior. Word wrap is
+    /// deliberately left to <c>Loaded</c>/<c>SizeChanged</c>: setting the ScrollViewer attached
+    /// properties on a prepared-but-not-loaded ListView throws "Element not found" inside XAML
+    /// and takes the whole app down.
+    /// </summary>
+    private void OnSplitPaneElementPrepared(object sender, Microsoft.UI.Xaml.Controls.ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (args.Element is not FrameworkElement root)
+        {
+            return;
+        }
+
+        var listView = LogTextWrap.FindDescendantByName(root, "SplitPaneLogList") as ListView;
+        if (listView is null)
+        {
+            return;
+        }
+
+        // Rows appended while streaming are realized after the wrap pass, so re-wrap this card's
+        // list whenever its pane receives lines; expanding a card also needs to re-anchor its tail.
+        if (args.Index >= 0 && args.Index < ViewModel.SplitPanes.Count)
+        {
+            var pane = ViewModel.SplitPanes[args.Index];
+            DetachPaneHooks(pane);
+
+            NotifyCollectionChangedEventHandler linesChanged = (_, _) => QueueWrapPass(listView);
+            PropertyChangedEventHandler collapsed = (_, e) =>
+            {
+                if (e.PropertyName != nameof(LogPaneViewModel.IsCollapsed) || pane.IsCollapsed)
+                {
+                    return;
+                }
+
+                DispatcherQueue.TryEnqueue(
+                    () =>
+                    {
+                        if (pane.IsFollowing)
+                        {
+                            ScrollSplitPaneToEnd(listView);
+                        }
+                    });
+            };
+            PropertyChangedEventHandler wrapChanged = (_, e) =>
+            {
+                if (e.PropertyName == nameof(LogPaneViewModel.IsWordWrapEnabled) && listView.IsLoaded)
+                {
+                    ApplySplitPaneWrap(listView);
+                }
+            };
+
+            pane.Lines.CollectionChanged += linesChanged;
+            pane.PropertyChanged += collapsed;
+            pane.PropertyChanged += wrapChanged;
+            _paneHooks[pane] = new PaneHooks(linesChanged, collapsed, wrapChanged);
+        }
+
+        var scroll = LogTextWrap.FindDescendant<ScrollViewer>(listView);
+        if (scroll is not null)
+        {
+            _splitPaneScrolls[args.Index] = scroll;
+            scroll.ViewChanged += OnSplitPaneLogViewChanged;
+        }
+    }
+
+    /// <summary>ItemsRepeater ElementClearing: tear down per-pane scroll hooks.</summary>
+    private void OnSplitPaneElementClearing(object sender, Microsoft.UI.Xaml.Controls.ItemsRepeaterElementClearingEventArgs args)
+    {
+        if (args.Element is not FrameworkElement root)
+        {
+            return;
+        }
+
+        if (root.DataContext is LogPaneViewModel pane)
+        {
+            DetachPaneHooks(pane);
+        }
+
+        var listView = LogTextWrap.FindDescendantByName(root, "SplitPaneLogList") as ListView;
+        if (listView is null)
+        {
+            return;
+        }
+
+        var scroll = LogTextWrap.FindDescendant<ScrollViewer>(listView);
+        if (scroll is not null)
+        {
+            scroll.ViewChanged -= OnSplitPaneLogViewChanged;
+
+            // Dictionary.FirstOrDefault yields index 0 for a miss, which would clobber pane 0.
+            foreach (var key in _splitPaneScrolls
+                         .Where(kvp => ReferenceEquals(kvp.Value, scroll))
+                         .Select(kvp => kvp.Key)
+                         .ToList())
+            {
+                _splitPaneScrolls.Remove(key);
+            }
+        }
+    }
+
+    private void DetachPaneHooks(LogPaneViewModel pane)
+    {
+        if (!_paneHooks.Remove(pane, out var hooks))
+        {
+            return;
+        }
+
+        pane.Lines.CollectionChanged -= hooks.LinesChanged;
+        pane.PropertyChanged -= hooks.Collapsed;
+        pane.PropertyChanged -= hooks.WrapChanged;
+    }
+
+    private void OnSplitPaneLogListLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ListView listView)
+        {
+            return;
+        }
+
+        ApplySplitPaneWrap(listView);
+
+        if (listView.DataContext is LogPaneViewModel pane &&
+            LogTextWrap.FindDescendant<ScrollViewer>(listView) is { } scroll)
+        {
+            var index = ViewModel.SplitPanes.IndexOf(pane);
+            if (index >= 0)
+            {
+                if (_splitPaneScrolls.TryGetValue(index, out var existing) && !ReferenceEquals(existing, scroll))
+                {
+                    existing.ViewChanged -= OnSplitPaneLogViewChanged;
+                }
+
+                _splitPaneScrolls[index] = scroll;
+                scroll.ViewChanged += OnSplitPaneLogViewChanged;
+            }
+        }
+
+        ScrollSplitPaneToEnd(listView);
+    }
+
+    /// <summary>Diagnostics: per-row wrap state of a Split pane list.</summary>
+    private void DumpSplitWrap(ListView listView)
+    {
+        try
+        {
+            var builder = new System.Text.StringBuilder();
+            builder.Append($"{DateTime.Now:HH:mm:ss.fff} pane={(listView.DataContext is LogPaneViewModel p ? p.ServiceId : "?")} items={listView.Items.Count} listW={listView.ActualWidth:0.#} wrap={ViewModel.IsDashboardWordWrapEnabled}");
+
+            var start = Math.Max(0, listView.Items.Count - 6);
+            for (var i = start; i < listView.Items.Count; i++)
+            {
+                var container = listView.ContainerFromItem(listView.Items[i]) as ListViewItem;
+                if (container is null)
+                {
+                    builder.Append($" [{i}:no-container]");
+                    continue;
+                }
+
+                var rich = LogTextWrap.FindDescendant<RichTextBlock>(container);
+                builder.Append(rich is null
+                    ? $" [{i}:no-richtext]"
+                    : $" [{i}:{rich.TextWrapping},max={rich.MaxWidth:0.#},w={rich.ActualWidth:0.#},h={rich.ActualHeight:0.#}]");
+            }
+
+            System.IO.File.AppendAllText(
+                @"C:\Users\ariel\AppData\Local\Temp\opencode\split-wrap.txt",
+                builder.AppendLine().ToString());
+        }
+        catch
+        {
+            // Diagnostics only.
+        }
+    }
+
+    private void OnSplitPaneLogListSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is not ListView listView)
+        {
+            return;
+        }
+
+        if (listView.DataContext is LogPaneViewModel { IsWordWrapEnabled: true })
+        {
+            ApplySplitPaneWrap(listView);
+        }
+    }
+
+    private void ApplySplitPaneWrap(ListView listView)
+    {
+        var wrap = listView.DataContext switch
+        {
+            LogPaneViewModel pane => pane.IsWordWrapEnabled,
+            ServiceLogCardViewModel card => card.IsWordWrapEnabled,
+            _ => ViewModel.IsDashboardWordWrapEnabled
+        };
+
+        ScrollViewer.SetHorizontalScrollMode(listView, wrap ? ScrollMode.Disabled : ScrollMode.Enabled);
+        ScrollViewer.SetHorizontalScrollBarVisibility(listView, wrap ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto);
+
+        var scroll = LogTextWrap.FindDescendant<ScrollViewer>(listView);
+        if (scroll is not null)
+        {
+            scroll.HorizontalScrollMode = wrap ? ScrollMode.Disabled : ScrollMode.Enabled;
+            scroll.HorizontalScrollBarVisibility = wrap ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+        }
+
+        var maxWidth = LogTextWrap.ComputeMaxWidth(listView);
+        foreach (var item in listView.Items)
+        {
+            if (listView.ContainerFromItem(item) is ListViewItem container &&
+                LogTextWrap.FindDescendant<RichTextBlock>(container) is { } richText)
+            {
+                richText.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
+                richText.MaxWidth = wrap ? maxWidth : double.PositiveInfinity;
+            }
+        }
+    }
+
+    private void OnSplitPaneLogViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer scroll)
+        {
+            return;
+        }
+
+        // Find which pane this scroll viewer belongs to and update its follow state.
+        foreach (var (index, viewer) in _splitPaneScrolls)
+        {
+            if (!ReferenceEquals(viewer, scroll) || index < 0 || index >= ViewModel.SplitPanes.Count)
+            {
+                continue;
+            }
+
+            ViewModel.SplitPanes[index].IsFollowing = scroll.VerticalOffset >= scroll.ScrollableHeight - 200;
+            return;
+        }
+    }
+
+    private void ScrollSplitPaneToEnd(ListView listView, int attempt = 0)
+    {
+        if (!listView.IsLoaded || listView.Items.Count == 0)
+        {
+            return;
+        }
+
+        if (LogTextWrap.FindDescendant<ScrollViewer>(listView) is not { } scroll)
+        {
+            return;
+        }
+
+        if (attempt == 0)
+        {
+            // One retry after layout: wrapping changes row heights, so the first pass lands short.
+            DispatcherQueue.TryEnqueue(() => ScrollSplitPaneToEnd(listView, 1));
+        }
+        else if (scroll.ScrollableHeight > 0)
+        {
+            // ScrollIntoView stops at the row's top edge, so a wrapped row's last line would land
+            // below the viewport; jump to the true bottom of the card instead.
+            scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+            return;
+        }
+
+        var last = listView.Items[^1];
+
+        // Scrolling to a row the panel has not realized yet throws "Element not found" inside XAML.
+        if (listView.ContainerFromItem(last) is null)
+        {
+            return;
+        }
+
+        listView.ScrollIntoView(last);
+    }
+
+    /// <summary>Services view: hook a realized card's log list up to the card's follow state.</summary>
+    private void OnServiceCardElementPrepared(
+        object sender,
+        Microsoft.UI.Xaml.Controls.ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (args.Element is not FrameworkElement root ||
+            root.DataContext is not ServiceLogCardViewModel card)
+        {
+            return;
+        }
+
+        if (LogTextWrap.FindDescendantByName(root, "ServiceCardLogList") is not ListView listView)
+        {
+            return;
+        }
+
+        DetachServiceCardHooks(card);
+
+        var hooks = new ServiceCardHooks
+        {
+            Card = card,
+            List = listView,
+            LinesChanged = (_, _) =>
+            {
+                QueueWrapPass(listView);
+
+                if (card.IsFollowing)
+                {
+                    ScrollServiceCardToEnd(listView);
+                }
+            },
+            WrapChanged = (_, e) =>
+            {
+                if (e.PropertyName == nameof(ServiceLogCardViewModel.IsWordWrapEnabled) && listView.IsLoaded)
+                {
+                    ApplyServiceCardWrap(listView);
+                }
+            },
+            Loaded = (_, _) =>
+            {
+                ApplyServiceCardWrap(listView);
+                ScrollServiceCardToEnd(listView);
+            },
+            SizeChanged = (_, _) =>
+            {
+                if (card.IsWordWrapEnabled)
+                {
+                    ApplyServiceCardWrap(listView);
+                }
+            }
+        };
+
+        card.Lines.CollectionChanged += hooks.LinesChanged;
+        card.PropertyChanged += hooks.WrapChanged;
+        listView.Loaded += hooks.Loaded;
+        listView.SizeChanged += hooks.SizeChanged;
+
+        if (LogTextWrap.FindDescendant<ScrollViewer>(listView) is { } scroll)
+        {
+            hooks.Scroll = scroll;
+            scroll.ViewChanged += OnServiceCardViewChanged;
+        }
+
+        _serviceCardHooks[card] = hooks;
+
+        if (listView.IsLoaded)
+        {
+            hooks.Loaded(listView, new RoutedEventArgs());
+        }
+    }
+
+    /// <summary>Services view: drop the hooks when a card element is recycled.</summary>
+    private void OnServiceCardElementClearing(
+        object sender,
+        Microsoft.UI.Xaml.Controls.ItemsRepeaterElementClearingEventArgs args)
+    {
+        if (args.Element is FrameworkElement { DataContext: ServiceLogCardViewModel card })
+        {
+            DetachServiceCardHooks(card);
+        }
+    }
+
+    private void DetachServiceCardHooks(ServiceLogCardViewModel card)
+    {
+        if (!_serviceCardHooks.Remove(card, out var hooks))
+        {
+            return;
+        }
+
+        card.Lines.CollectionChanged -= hooks.LinesChanged;
+        card.PropertyChanged -= hooks.WrapChanged;
+        hooks.List.Loaded -= hooks.Loaded;
+        hooks.List.SizeChanged -= hooks.SizeChanged;
+
+        if (hooks.Scroll is not null)
+        {
+            hooks.Scroll.ViewChanged -= OnServiceCardViewChanged;
+        }
+    }
+
+    private void OnServiceCardViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer scroll)
+        {
+            return;
+        }
+
+        foreach (var hooks in _serviceCardHooks.Values)
+        {
+            if (ReferenceEquals(hooks.Scroll, scroll))
+            {
+                hooks.Card.IsFollowing = scroll.VerticalOffset >= scroll.ScrollableHeight - 24;
+                return;
+            }
+        }
+    }
+
+    private static void ScrollServiceCardToEnd(ListView listView)
+    {
+        if (!listView.IsLoaded || listView.Items.Count == 0)
+        {
+            return;
+        }
+
+        var last = listView.Items[^1];
+
+        // Same guard as the split panes: an unrealized row cannot be scrolled to.
+        if (listView.ContainerFromItem(last) is null)
+        {
+            return;
+        }
+
+        listView.ScrollIntoView(last);
+    }
+
+    /// <summary>Services-view cards share the split panes' wrap behaviour.</summary>
+    private void ApplyServiceCardWrap(ListView listView) => ApplySplitPaneWrap(listView);
+
+    private void ScrollServiceCardsToEnd()
+    {
+        foreach (var listView in FindVisualChildren<ListView>(this).Where(lv => lv.Name == "ServiceCardLogList"))
+        {
+            ScrollServiceCardToEnd(listView);
+        }
     }
 
     private void OnToolbarAcceleratorInvoked(object sender, KeyboardAcceleratorInvokedEventArgs args)
@@ -1254,6 +1950,84 @@ public sealed partial class MainPage : Page
         }
 
         return null;
+    }
+
+    /// <summary>Scrolls every realized Split card to its newest line.</summary>
+    private void ScrollSplitPanesToEnd()
+    {
+        foreach (var listView in FindVisualChildren<ListView>(this).Where(lv => lv.Name == "SplitPaneLogList"))
+        {
+            ScrollSplitPaneToEnd(listView);
+        }
+    }
+
+    /// <summary>Copies one Split card's visible lines, mirroring the Combined "Copy logs" action.</summary>
+    private void OnCopyPaneLogsClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: LogPaneViewModel pane })
+        {
+            return;
+        }
+
+        var count = pane.Lines.Count;
+        if (count == 0)
+        {
+            ViewModel.NotifyLogsCopied(0);
+            return;
+        }
+
+        var package = new DataPackage();
+        package.SetText(pane.BuildExportText());
+        Clipboard.SetContent(package);
+
+        ViewModel.NotifyLogsCopied(count);
+    }
+
+    /// <summary>Enumerates visual descendants of type T.</summary>
+    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject depObj) where T : DependencyObject
+    {
+        if (depObj is null)
+        {
+            yield break;
+        }
+
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(depObj); i++)
+        {
+            var child = VisualTreeHelper.GetChild(depObj, i);
+            if (child is T typed)
+            {
+                yield return typed;
+            }
+
+            foreach (var descendant in FindVisualChildren<T>(child))
+            {
+                yield return descendant;
+            }
+        }
+    }
+
+    /// <summary>Per-pane subscriptions for a realized Split card.</summary>
+    private sealed record PaneHooks(
+        NotifyCollectionChangedEventHandler LinesChanged,
+        PropertyChangedEventHandler Collapsed,
+        PropertyChangedEventHandler WrapChanged);
+
+    /// <summary>Wiring for one realized Services card: follow-scrolling and word wrap.</summary>
+    private sealed class ServiceCardHooks
+    {
+        public required ServiceLogCardViewModel Card { get; init; }
+
+        public required ListView List { get; init; }
+
+        public required NotifyCollectionChangedEventHandler LinesChanged { get; init; }
+
+        public required PropertyChangedEventHandler WrapChanged { get; init; }
+
+        public required RoutedEventHandler Loaded { get; init; }
+
+        public required SizeChangedEventHandler SizeChanged { get; init; }
+
+        public ScrollViewer? Scroll { get; set; }
     }
 
     /// <summary>

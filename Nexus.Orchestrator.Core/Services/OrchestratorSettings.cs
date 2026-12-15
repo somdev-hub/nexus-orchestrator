@@ -36,6 +36,21 @@ public sealed class OrchestratorSettings
 
     public int WindowHeight { get; set; } = DefaultWindowHeight;
 
+    /// <summary>Dashboard log surface mode: "Combined", "Split", or "Services".</summary>
+    public string DashboardLogMode { get; set; } = "Combined";
+
+    /// <summary>Whether the dashboard log surface auto-scrolls to the latest line.</summary>
+    public bool IsDashboardAutoScrollEnabled { get; set; } = true;
+
+    /// <summary>Whether log lines wrap in the dashboard surface.</summary>
+    public bool IsDashboardWordWrapEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Split-mode pane widths as a comma-separated list of doubles (fractions of available width).
+    /// Example: "0.5,0.5" for two equal panes.
+    /// </summary>
+    public string? SplitPaneWidths { get; set; }
+
     /// <summary>Clamps values that a hand-edited file could have set out of range.</summary>
     public OrchestratorSettings Normalize()
     {
@@ -45,6 +60,19 @@ public sealed class OrchestratorSettings
         WindowHeight = Math.Clamp(WindowHeight, 360, 8_000);
         VisibleServices ??= new List<string>();
         ServiceColorSlots ??= new Dictionary<string, int>();
+
+        // "Single" was the old name of the per-service view; keep it loadable.
+        if (string.Equals(DashboardLogMode, "Single", StringComparison.OrdinalIgnoreCase))
+        {
+            DashboardLogMode = "Services";
+        }
+
+        if (!string.Equals(DashboardLogMode, "Combined", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(DashboardLogMode, "Split", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(DashboardLogMode, "Services", StringComparison.OrdinalIgnoreCase))
+        {
+            DashboardLogMode = "Combined";
+        }
         return this;
     }
 }

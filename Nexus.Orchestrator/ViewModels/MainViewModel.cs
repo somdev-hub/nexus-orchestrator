@@ -28,6 +28,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly DispatcherQueue _dispatcher;
     private readonly ConcurrentQueue<LogLine> _pendingLines = new();
     private readonly ConcurrentQueue<LogLine> _pendingDashboardLines = new();
+    private readonly ConcurrentQueue<LogLine> _pendingPaneLines = new();
     private readonly DispatcherTimer _logTimer;
     private readonly DispatcherTimer _dockerStateTimer;
     private readonly List<Action> _commandRaisers = new();
@@ -68,6 +69,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     private Geometry? _selectedSparkline;
     private readonly DispatcherTimer _statusMessageClearTimer;
     private readonly DispatcherTimer _splitNoticeTimer;
+    private readonly DispatcherTimer _serviceChartTimer;
     private readonly TelemetryHistoryStore _telemetryHistoryStore = new();
 
     public MainViewModel(
@@ -159,13 +161,23 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             () => IsDashboardLogPaused = !IsDashboardLogPaused,
             () => true);
 
+        _jumpToLatestCommand = new RelayCommand(
+            () =>
+            {
+                foreach (var pane in SplitPanes)
+                {
+                    pane.IsFollowing = true;
+                }
+            },
+            () => SplitPanes.Count > 0);
+
         ToggleDashboardWordWrapCommand = CreateCommand(
             () => IsDashboardWordWrapEnabled = !IsDashboardWordWrapEnabled,
             () => true);
 
         ClearDashboardLogsCommand = CreateCommand(
             ClearDashboardLogs,
-            () => DashboardLines.Count > 0);
+            () => HasDashboardOutput);
 
         ShowDashboardErrorsOnlyCommand = CreateCommand(
             () =>
@@ -192,6 +204,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         {
             DrainPendingLines();
             DrainDashboardPendingLines();
+            DrainPendingPaneLines();
         };
 
         _dockerStateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -210,6 +223,10 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
         _splitNoticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         _splitNoticeTimer.Tick += (_, _) => HideSplitModeNotice();
+
+        // The Services view repaints its histograms once per second; the log tails drain at 10 Hz.
+        _serviceChartTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _serviceChartTimer.Tick += (_, _) => RefreshServiceCardCharts();
     }
 
     public ObservableCollection<ServiceItemViewModel> Services { get; } = new();
@@ -483,6 +500,13 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
     public bool IsDashboardLogEmpty => DashboardLines.Count == 0;
 
+    /// <summary>Whether the active view holds output worth clearing.</summary>
+    public bool HasDashboardOutput => IsServicesMode
+        ? ServiceCards.Any(card => card.Lines.Count > 0)
+        : IsSplitMode
+            ? SplitPanes.Any(pane => pane.Lines.Count > 0)
+            : DashboardLines.Count > 0;
+
     public bool IsDashboardLogPaused
     {
         get => _isDashboardLogPaused;
@@ -610,14 +634,56 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     public string ShownServicesText =>
         $"{_logVisibleServices.Count} of {Services.Count} services shown";
 
-    public string DashboardLineCountText => $"{DashboardLines.Count:N0} lines";
+    public string DashboardLineCountText => IsServicesMode
+        ? $"{ServiceCards.Sum(card => card.Lines.Count):N0} lines"
+        : $"{DashboardLines.Count:N0} lines";
 
     public string DashboardAutoScrollText =>
         _isDashboardAutoScrollEnabled ? "auto-scroll on" : "auto-scroll off";
 
     public string DashboardLogMode { get; private set; } = "Combined";
 
+    public bool IsSplitMode => string.Equals(DashboardLogMode, "Split", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Per-service histograms with their own live tail — the "Services" view.</summary>
+    public bool IsServicesMode => string.Equals(DashboardLogMode, "Services", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsCombinedMode => string.Equals(DashboardLogMode, "Combined", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The service rail is a Combined-mode filter: Split and Services already show one card per
+    /// running service, so the rail there would only steal horizontal space.
+    /// </summary>
+    public bool IsRailVisible => IsCombinedMode;
+
+    /// <summary>Gutter between the rail and the log surface; collapses with the rail.</summary>
+    public double RailColumnSpacing => IsRailVisible ? 16 : 0;
+
+    /// <summary>
+    /// The empty-state hint shows when the active surface has nothing to draw: no merged lines in
+    /// Combined, or no running service to give a card to in Split/Services.
+    /// </summary>
+    public bool IsDashboardEmptyStateVisible => IsCombinedMode
+        ? DashboardLines.Count == 0
+        : IsSplitMode
+            ? SplitPanes.Count == 0
+            : ServiceCards.Count == 0;
+
+    public string DashboardEmptyStateText => IsCombinedMode
+        ? "No log output yet. Choose services in the rail or start the workspace."
+        : "No services are running. Start a service to see its live logs here.";
+
+    /// <summary>One pane per visible service in Split mode.</summary>
+    public ObservableCollection<LogPaneViewModel> SplitPanes { get; } = new();
+
+    /// <summary>One histogram + live-tail card per visible service in Services mode.</summary>
+    public ObservableCollection<ServiceLogCardViewModel> ServiceCards { get; } = new();
+
     public string SplitModeNotice { get; private set; } = string.Empty;
+
+    public ICommand JumpToLatestCommand => _jumpToLatestCommand;
+
+    private readonly RelayCommand _jumpToLatestCommand;
 
     public bool IsSplitModeNoticeOpen
     {
@@ -633,25 +699,343 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
     public void SetDashboardLogMode(string mode)
     {
-        if (string.Equals(mode, "Split", StringComparison.OrdinalIgnoreCase))
+        var normalized = NormalizeLogMode(mode);
+        var changed = !string.Equals(DashboardLogMode, normalized, StringComparison.OrdinalIgnoreCase);
+
+        DashboardLogMode = normalized;
+
+        if (changed)
         {
-            ShowSplitModeNotice();
-            SetDashboardLogMode("Combined");
+            NotifyLogModeProperties();
+        }
+
+        if (IsSplitMode)
+        {
+            EnsureSplitPanes();
+
+            // A one-off hint that each pane tails its own service (it auto-hides).
+            if (changed)
+            {
+                ShowSplitModeNotice();
+            }
+        }
+
+        if (IsServicesMode)
+        {
+            EnsureServiceCards();
+        }
+
+        UpdateServiceChartTimer();
+        RefreshDashboardLogs();
+    }
+
+    /// <summary>Raises every property derived from <see cref="DashboardLogMode"/>.</summary>
+    private void NotifyLogModeProperties() =>
+        OnPropertyChanged(
+            nameof(DashboardLogMode),
+            nameof(IsSplitMode),
+            nameof(IsServicesMode),
+            nameof(IsCombinedMode),
+            nameof(IsRailVisible),
+            nameof(RailColumnSpacing),
+            nameof(DashboardEmptyStateText),
+            nameof(IsDashboardEmptyStateVisible));
+
+    /// <summary>Accepts the historical "Single" value as the Services view.</summary>
+    private static string NormalizeLogMode(string? mode) => mode?.Trim().ToLowerInvariant() switch
+    {
+        "split" => "Split",
+        "services" or "single" => "Services",
+        _ => "Combined"
+    };
+
+    /// <summary>
+    /// Services that get a Split pane / Services card: the rail's eye toggles, narrowed to
+    /// services that are actually running. A stopped service has no live stream to tail, so a
+    /// card for it would only waste space (the Combined view still lists its retained history).
+    /// </summary>
+    private List<string> VisibleServiceIds()
+    {
+        var toggled = _logVisibleServices.Count > 0 ? _logVisibleServices : null;
+
+        return Services
+            .Where(service => service.IsActive && (toggled is null || toggled.Contains(service.Id)))
+            .Select(service => service.Id)
+            .ToList();
+    }
+
+    /// <summary>True when the current Split panes / Services cards already match <paramref name="ids"/>.</summary>
+    private static bool SameServiceIds(IEnumerable<string> ids, IEnumerable<string> current)
+    {
+        var wanted = ids.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var existing = current.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return wanted.Count == existing.Count && wanted.SetEquals(existing);
+    }
+
+    /// <summary>
+    /// Keeps Split/Services in step with services starting and stopping. Snapshots arrive on the
+    /// UI thread, so this only rebuilds when the active set actually changed — never per tick.
+    /// </summary>
+    private void SyncLogSurfaces()
+    {
+        if (_disposed)
+        {
             return;
         }
 
-        if (!string.Equals(DashboardLogMode, mode, StringComparison.OrdinalIgnoreCase))
+        var ids = VisibleServiceIds();
+
+        if (IsSplitMode && !SameServiceIds(ids, SplitPanes.Select(pane => pane.ServiceId)))
         {
-            DashboardLogMode = mode;
-            OnPropertyChanged(nameof(DashboardLogMode));
+            EnsureSplitPanes();
+            LoadSplitPanes();
+        }
+        else if (IsServicesMode && !SameServiceIds(ids, ServiceCards.Select(card => card.ServiceId)))
+        {
+            EnsureServiceCards();
+            LoadServiceCards();
+        }
+        else
+        {
+            return;
         }
 
-        RefreshDashboardLogs();
+        OnPropertyChanged(nameof(IsDashboardEmptyStateVisible), nameof(HasDashboardOutput));
+        NotifyDashboardStatusProperties();
+        UpdateCommands();
+    }
+
+    /// <summary>Creates one Split pane per visible service, or reuses existing ones.</summary>
+    public void EnsureSplitPanes()
+    {
+        var visibleIds = VisibleServiceIds();
+
+        var existingIds = new HashSet<string>(SplitPanes.Select(pane => pane.ServiceId), StringComparer.OrdinalIgnoreCase);
+
+        foreach (var serviceId in visibleIds)
+        {
+            if (existingIds.Contains(serviceId))
+            {
+                continue;
+            }
+
+            var service = Services.FirstOrDefault(s => string.Equals(s.Id, serviceId, StringComparison.OrdinalIgnoreCase));
+            if (service is null)
+            {
+                continue;
+            }
+
+            var pane = new LogPaneViewModel(service, this);
+            SplitPanes.Add(pane);
+        }
+
+        // Remove panes for services no longer visible.
+        for (var i = SplitPanes.Count - 1; i >= 0; i--)
+        {
+            if (!visibleIds.Contains(SplitPanes[i].ServiceId, StringComparer.OrdinalIgnoreCase))
+            {
+                SplitPanes.RemoveAt(i);
+            }
+        }
+    }
+
+    /// <summary>Fills every Split pane from the retained store, so entering the view shows history.</summary>
+    public void LoadSplitPanes()
+    {
+        var options = new LogFilterOptions
+        {
+            MinimumSeverity = _minimumLogSeverity,
+            SearchText = _filterText
+        };
+
+        foreach (var pane in SplitPanes)
+        {
+            pane.Clear();
+
+            if (_logs is null)
+            {
+                continue;
+            }
+
+            foreach (var line in _logs.GetSnapshot(pane.ServiceId).Where(options.Matches).TakeLast(LogPaneViewModel.MaxLines))
+            {
+                pane.Append(line, showTimestamps: true, TraceUiUrl, _filterText);
+            }
+        }
+    }
+
+    /// <summary>Creates one Services card per visible service, or reuses existing ones.</summary>
+    public void EnsureServiceCards()
+    {
+        var visibleIds = VisibleServiceIds();
+
+        var existingIds = new HashSet<string>(ServiceCards.Select(card => card.ServiceId), StringComparer.OrdinalIgnoreCase);
+
+        foreach (var serviceId in visibleIds)
+        {
+            if (existingIds.Contains(serviceId))
+            {
+                continue;
+            }
+
+            var service = Services.FirstOrDefault(s => string.Equals(s.Id, serviceId, StringComparison.OrdinalIgnoreCase));
+            if (service is null)
+            {
+                continue;
+            }
+
+            ServiceCards.Add(new ServiceLogCardViewModel(service, this));
+        }
+
+        // Remove cards for services no longer visible.
+        for (var i = ServiceCards.Count - 1; i >= 0; i--)
+        {
+            if (!visibleIds.Contains(ServiceCards[i].ServiceId, StringComparer.OrdinalIgnoreCase))
+            {
+                ServiceCards.RemoveAt(i);
+            }
+        }
+    }
+
+    /// <summary>Backfills every Services card from the retained store and repaints its histogram.</summary>
+    public void LoadServiceCards()
+    {
+        var options = new LogFilterOptions
+        {
+            MinimumSeverity = _minimumLogSeverity,
+            SearchText = _filterText
+        };
+
+        var now = DateTimeOffset.UtcNow;
+
+        foreach (var card in ServiceCards)
+        {
+            card.Load(
+                _logs is null
+                    ? Array.Empty<LogLine>()
+                    : _logs.GetSnapshot(card.ServiceId).Where(options.Matches).TakeLast(ServiceLogCardViewModel.MaxLines),
+                TraceUiUrl,
+                _filterText);
+
+            card.SetChart(
+                _logs?.GetLogLevelTimeline(card.ServiceId, now) ?? LogLevelTimeline.Empty(now));
+        }
+    }
+
+    /// <summary>Appends a log line to the matching Split pane, if any. UI thread only.</summary>
+    public void AppendToSplitPane(LogLine line)
+    {
+        var pane = SplitPanes.FirstOrDefault(p => string.Equals(p.ServiceId, line.ServiceId, StringComparison.OrdinalIgnoreCase));
+
+        pane?.Append(line, showTimestamps: true, TraceUiUrl, _filterText);
+    }
+
+    /// <summary>Appends a log line to the matching Services card, if any. UI thread only.</summary>
+    public void AppendToServiceCard(LogLine line)
+    {
+        var card = ServiceCards.FirstOrDefault(c => string.Equals(c.ServiceId, line.ServiceId, StringComparison.OrdinalIgnoreCase));
+
+        card?.Append(line, TraceUiUrl, _filterText);
+    }
+
+    /// <summary>Selects a card's service in the rail, so the details strip follows the card.</summary>
+    internal void SelectServiceFromCard(ServiceItemViewModel service)
+    {
+        var row = RailGroups
+            .SelectMany(group => group)
+            .FirstOrDefault(item => string.Equals(item.Id, service.Id, StringComparison.OrdinalIgnoreCase));
+
+        if (row is not null)
+        {
+            SelectRailItem(row);
+        }
+    }
+
+    private void DrainPendingPaneLines()
+    {
+        if (_disposed || (_isDashboardLogPaused && IsCombinedMode))
+        {
+            return;
+        }
+
+        var addedToCards = false;
+        var pendingCount = _pendingPaneLines.Count;
+
+        while (pendingCount-- > 0 && _pendingPaneLines.TryDequeue(out var line))
+        {
+            if (!_logVisibleServices.Contains(line.ServiceId) || !MatchesFilter(line))
+            {
+                continue;
+            }
+
+            if (IsSplitMode)
+            {
+                if (SplitPanes.FirstOrDefault(pane =>
+                        string.Equals(pane.ServiceId, line.ServiceId, StringComparison.OrdinalIgnoreCase))?.IsPaused == true)
+                {
+                    _pendingPaneLines.Enqueue(line);
+                    continue;
+                }
+
+                AppendToSplitPane(line);
+            }
+            else if (IsServicesMode)
+            {
+                if (ServiceCards.FirstOrDefault(card =>
+                        string.Equals(card.ServiceId, line.ServiceId, StringComparison.OrdinalIgnoreCase))?.IsPaused == true)
+                {
+                    _pendingPaneLines.Enqueue(line);
+                    continue;
+                }
+
+                AppendToServiceCard(line);
+                addedToCards = true;
+            }
+        }
+
+        if (addedToCards)
+        {
+            NotifyDashboardStatusProperties();
+            UpdateCommands();
+        }
+    }
+
+    private void RefreshServiceCardCharts()
+    {
+        if (_disposed || _logs is null || !IsServicesMode)
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+
+        foreach (var card in ServiceCards)
+        {
+            card.SetChart(_logs.GetLogLevelTimeline(card.ServiceId, now));
+        }
+    }
+
+    private void UpdateServiceChartTimer()
+    {
+        if (IsServicesMode && !_disposed)
+        {
+            RefreshServiceCardCharts();
+
+            if (!_serviceChartTimer.IsEnabled)
+            {
+                _serviceChartTimer.Start();
+            }
+
+            return;
+        }
+
+        _serviceChartTimer.Stop();
     }
 
     public void ShowSplitModeNotice()
     {
-        SplitModeNotice = "Split view arrives in Phase 5.";
+        SplitModeNotice = "Split view is active. Each pane tails one service.";
         OnPropertyChanged(nameof(SplitModeNotice));
         OnPropertyChanged(nameof(IsSplitModeNoticeOpen));
         _splitNoticeTimer.Stop();
@@ -841,7 +1225,15 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         _disposed = true;
-        _settings?.Save();
+
+        if (_settings is not null)
+        {
+            _settings.Current.DashboardLogMode = DashboardLogMode;
+            _settings.Current.IsDashboardAutoScrollEnabled = IsDashboardAutoScrollEnabled;
+            _settings.Current.IsDashboardWordWrapEnabled = IsDashboardWordWrapEnabled;
+            _settings.Save();
+        }
+
         await DisposeEngineAsync();
     }
 
@@ -939,7 +1331,9 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
         foreach (var definition in _config.Services)
         {
-            Services.Add(new ServiceItemViewModel(definition));
+            var service = new ServiceItemViewModel(definition);
+            service.ColorSlot = GetColorSlot(definition.Id);
+            Services.Add(service);
         }
 
         foreach (var service in Services)
@@ -981,6 +1375,18 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             {
                 _logVisibleServices.Add(service.Id);
             }
+        }
+
+        // Restore persisted dashboard log preferences.
+        if (_settings is not null)
+        {
+            // "Single" in an older settings file now means the Services view.
+            DashboardLogMode = NormalizeLogMode(_settings.Current.DashboardLogMode);
+            IsDashboardAutoScrollEnabled = _settings.Current.IsDashboardAutoScrollEnabled;
+            IsDashboardWordWrapEnabled = _settings.Current.IsDashboardWordWrapEnabled;
+            NotifyLogModeProperties();
+            OnPropertyChanged(nameof(IsDashboardAutoScrollEnabled));
+            OnPropertyChanged(nameof(IsDashboardWordWrapEnabled));
         }
 
         try
@@ -1044,6 +1450,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         _dockerStateTimer.Stop();
         _statusMessageClearTimer.Stop();
         _splitNoticeTimer.Stop();
+        _serviceChartTimer.Stop();
 
         if (_logs is not null)
         {
@@ -1587,6 +1994,9 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnBatchReady(object? sender, LogBatchEventArgs e)
     {
+        // Raised on the log pipeline thread: only enqueue here, never touch UI collections.
+        var wantsPanes = IsSplitMode || IsServicesMode;
+
         foreach (var line in e.Lines)
         {
             _pendingLines.Enqueue(line);
@@ -1595,6 +2005,11 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
                 _logVisibleServices.Contains(line.ServiceId))
             {
                 _pendingDashboardLines.Enqueue(line);
+
+                if (wantsPanes)
+                {
+                    _pendingPaneLines.Enqueue(line);
+                }
             }
         }
     }
@@ -1695,18 +2110,29 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     {
         DashboardLines.Clear();
 
-        if (_logs is not null)
+        // Lines queued for the previous view are stale: the panes/cards get a fresh backfill.
+        while (_pendingPaneLines.TryDequeue(out _))
         {
-            IReadOnlySet<string>? visibleServices = string.Equals(DashboardLogMode, "Single", StringComparison.OrdinalIgnoreCase) &&
-                !string.IsNullOrWhiteSpace(SelectedRail?.Id)
-                    ? new HashSet<string>(new[] { SelectedRail.Id }, StringComparer.OrdinalIgnoreCase)
-                    : _logVisibleServices.Count == 0
-                        ? null
-                        : _logVisibleServices.ToHashSet();
+        }
 
+        if (IsSplitMode)
+        {
+            EnsureSplitPanes();
+            LoadSplitPanes();
+        }
+        else if (IsServicesMode)
+        {
+            EnsureServiceCards();
+            LoadServiceCards();
+            UpdateServiceChartTimer();
+        }
+        else if (_logs is not null)
+        {
             var options = new LogFilterOptions
             {
-                VisibleServices = visibleServices,
+                VisibleServices = _logVisibleServices.Count == 0
+                    ? null
+                    : _logVisibleServices.ToHashSet(),
                 MinimumSeverity = _minimumLogSeverity,
                 SearchText = _filterText
             };
@@ -1720,7 +2146,10 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             }
         }
 
-        OnPropertyChanged(nameof(HasDashboardLogLines), nameof(IsDashboardLogEmpty));
+        OnPropertyChanged(
+            nameof(HasDashboardLogLines),
+            nameof(IsDashboardLogEmpty),
+            nameof(IsDashboardEmptyStateVisible));
         NotifyDashboardStatusProperties();
         UpdateCommands();
     }
@@ -1746,10 +2175,17 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
+        // Only the merged surface consumes this queue; Split and Services have their own.
+        var discard = !IsCombinedMode;
         var added = false;
 
         while (_pendingDashboardLines.TryDequeue(out var line))
         {
+            if (discard)
+            {
+                continue;
+            }
+
             if (!_logVisibleServices.Contains(line.ServiceId))
             {
                 continue;
@@ -1774,13 +2210,17 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             DashboardLines.RemoveAt(0);
         }
 
-        OnPropertyChanged(nameof(HasDashboardLogLines), nameof(IsDashboardLogEmpty));
+        OnPropertyChanged(nameof(HasDashboardLogLines), nameof(IsDashboardLogEmpty), nameof(IsDashboardEmptyStateVisible));
         NotifyDashboardStatusProperties();
     }
 
     private void ClearDashboardLogs()
     {
         while (_pendingDashboardLines.TryDequeue(out _))
+        {
+        }
+
+        while (_pendingPaneLines.TryDequeue(out _))
         {
         }
 
@@ -1793,7 +2233,45 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         DashboardLines.Clear();
-        OnPropertyChanged(nameof(HasDashboardLogLines), nameof(IsDashboardLogEmpty));
+
+        foreach (var pane in SplitPanes)
+        {
+            pane.Clear();
+        }
+
+        foreach (var card in ServiceCards)
+        {
+            card.Clear();
+        }
+
+        // Clearing the store also resets the histograms, so repaint them straight away.
+        RefreshServiceCardCharts();
+
+        OnPropertyChanged(
+            nameof(HasDashboardLogLines),
+            nameof(IsDashboardLogEmpty),
+            nameof(IsDashboardEmptyStateVisible));
+        NotifyDashboardStatusProperties();
+        UpdateCommands();
+    }
+
+    internal void ClearDashboardServiceLogs(string serviceId)
+    {
+        ClearServiceLogs(serviceId);
+
+        foreach (var pane in SplitPanes.Where(pane =>
+                     string.Equals(pane.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase)))
+        {
+            pane.Clear();
+        }
+
+        foreach (var card in ServiceCards.Where(card =>
+                     string.Equals(card.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase)))
+        {
+            card.Clear();
+        }
+
+        RefreshServiceCardCharts();
         NotifyDashboardStatusProperties();
         UpdateCommands();
     }
@@ -1960,6 +2438,9 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         SyncConsoles();
+
+        // Split/Services only list running services, so start/stop changes the card set.
+        SyncLogSurfaces();
     }
 
     /// <summary>Keeps one console pane per active service on the dashboard.</summary>
@@ -2215,19 +2696,9 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             pane.Clear();
         }
 
-        // Drop stale lines that were queued before the restart so they do not reappear.
-        for (var remaining = _pendingLines.Count; remaining > 0; remaining--)
-        {
-            if (!_pendingLines.TryDequeue(out var pending))
-            {
-                break;
-            }
-
-            if (!string.Equals(pending.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
-            {
-                _pendingLines.Enqueue(pending);
-            }
-        }
+        DiscardQueuedServiceLogs(_pendingLines, serviceId);
+        DiscardQueuedServiceLogs(_pendingDashboardLines, serviceId);
+        DiscardQueuedServiceLogs(_pendingPaneLines, serviceId);
 
         if (IsServiceDetailOpen &&
             SelectedService is { } selected &&
@@ -2235,6 +2706,18 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         {
             Lines.Clear();
             OnPropertyChanged(nameof(HasLogLines), nameof(IsLogEmpty));
+        }
+    }
+
+    private static void DiscardQueuedServiceLogs(ConcurrentQueue<LogLine> queue, string serviceId)
+    {
+        var pendingCount = queue.Count;
+        while (pendingCount-- > 0 && queue.TryDequeue(out var pending))
+        {
+            if (!string.Equals(pending.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                queue.Enqueue(pending);
+            }
         }
     }
 
