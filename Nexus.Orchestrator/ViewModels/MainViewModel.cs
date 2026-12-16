@@ -851,6 +851,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
         foreach (var pane in SplitPanes)
         {
+            pane.IsFollowing = true;
             pane.Clear();
 
             if (_logs is null)
@@ -911,6 +912,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
         foreach (var card in ServiceCards)
         {
+            card.IsFollowing = true;
             card.Load(
                 _logs is null
                     ? Array.Empty<LogLine>()
@@ -1382,7 +1384,9 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         {
             // "Single" in an older settings file now means the Services view.
             DashboardLogMode = NormalizeLogMode(_settings.Current.DashboardLogMode);
-            IsDashboardAutoScrollEnabled = _settings.Current.IsDashboardAutoScrollEnabled;
+            // Auto-scroll is the default for every terminal and must not start disabled just
+            // because the previous session ended with the view scrolled back.
+            IsDashboardAutoScrollEnabled = true;
             IsDashboardWordWrapEnabled = _settings.Current.IsDashboardWordWrapEnabled;
             NotifyLogModeProperties();
             OnPropertyChanged(nameof(IsDashboardAutoScrollEnabled));
@@ -2108,6 +2112,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
     public void RefreshDashboardLogs()
     {
+        IsDashboardAutoScrollEnabled = true;
         DashboardLines.Clear();
 
         // Lines queued for the previous view are stale: the panes/cards get a fresh backfill.

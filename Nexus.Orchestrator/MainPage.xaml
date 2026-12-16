@@ -16,6 +16,230 @@
 
     <Page.Resources>
         <local:BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+        <SolidColorBrush x:Key="ServiceRailToggleTransparentBrush" Color="Transparent" />
+        <Style
+            x:Key="ServiceRailVisibilityToggleButton"
+            TargetType="ToggleButton">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorTertiaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Grid
+                            x:Name="RootGrid"
+                            Background="{TemplateBinding Background}">
+                            <Border
+                                x:Name="ActiveSurface"
+                                Background="Transparent"
+                                BorderBrush="Transparent"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                IsHitTestVisible="False" />
+                            <Border
+                                x:Name="InteractionSurface"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                CornerRadius="6"
+                                IsHitTestVisible="False"
+                                Opacity="0" />
+                            <ContentPresenter
+                                x:Name="ContentPresenter"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                Foreground="{TemplateBinding Foreground}"
+                                IsHitTestVisible="False"
+                                Margin="{TemplateBinding Padding}" />
+                            <Border
+                                x:Name="FocusVisualPrimary"
+                                BorderBrush="{ThemeResource TextFillColorPrimaryBrush}"
+                                BorderThickness="2"
+                                CornerRadius="7"
+                                IsHitTestVisible="False"
+                                Opacity="0" />
+                            <Border
+                                x:Name="FocusVisualSecondary"
+                                BorderBrush="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                IsHitTestVisible="False"
+                                Opacity="0" />
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualStateGroup.Transitions>
+                                        <VisualTransition GeneratedDuration="0:0:0.12" />
+                                    </VisualStateGroup.Transitions>
+                                    <VisualState x:Name="Normal">
+                                        <Storyboard>
+                                            <DoubleAnimation
+                                                Storyboard.TargetName="RootGrid"
+                                                Storyboard.TargetProperty="Opacity"
+                                                To="1"
+                                                Duration="0" />
+                                            <DoubleAnimation
+                                                Storyboard.TargetName="InteractionSurface"
+                                                Storyboard.TargetProperty="Opacity"
+                                                To="0"
+                                                Duration="0:0:0.12" />
+                                            <ObjectAnimationUsingKeyFrames
+                                                Storyboard.TargetName="InteractionSurface"
+                                                Storyboard.TargetProperty="Background">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="PointerOver">
+                                        <Storyboard>
+                                            <DoubleAnimation
+                                                Storyboard.TargetName="InteractionSurface"
+                                                Storyboard.TargetProperty="Opacity"
+                                                To="1"
+                                                Duration="0:0:0.12" />
+                                            <ObjectAnimationUsingKeyFrames
+                                                Storyboard.TargetName="InteractionSurface"
+                                                Storyboard.TargetProperty="Background">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <Storyboard>
+                                            <DoubleAnimation
+                                                Storyboard.TargetName="InteractionSurface"
+                                                Storyboard.TargetProperty="Opacity"
+                                                To="1"
+                                                Duration="0:0:0.12" />
+                                            <ObjectAnimationUsingKeyFrames
+                                                Storyboard.TargetName="InteractionSurface"
+                                                Storyboard.TargetProperty="Background">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <Storyboard>
+                                            <DoubleAnimation
+                                                Storyboard.TargetName="RootGrid"
+                                                Storyboard.TargetProperty="Opacity"
+                                                To="0.5"
+                                                Duration="0" />
+                                        </Storyboard>
+                                    </VisualState>
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="CheckStates">
+                                    <VisualStateGroup.Transitions>
+                                        <VisualTransition GeneratedDuration="0:0:0.12" />
+                                    </VisualStateGroup.Transitions>
+                                    <VisualState x:Name="Unchecked">
+                                        <Storyboard>
+                                            <ObjectAnimationUsingKeyFrames
+                                                Storyboard.TargetName="ActiveSurface"
+                                                Storyboard.TargetProperty="Background">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource ServiceRailToggleTransparentBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                            <ObjectAnimationUsingKeyFrames
+                                                Storyboard.TargetName="ActiveSurface"
+                                                Storyboard.TargetProperty="BorderBrush">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource ServiceRailToggleTransparentBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                            <ObjectAnimationUsingKeyFrames
+                                                Storyboard.TargetName="ContentPresenter"
+                                                Storyboard.TargetProperty="Foreground">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Checked">
+                                        <Storyboard>
+                                            <ObjectAnimationUsingKeyFrames
+                                                Storyboard.TargetName="ActiveSurface"
+                                                Storyboard.TargetProperty="Background">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                            <ObjectAnimationUsingKeyFrames
+                                                Storyboard.TargetName="ActiveSurface"
+                                                Storyboard.TargetProperty="BorderBrush">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                            <ObjectAnimationUsingKeyFrames
+                                                Storyboard.TargetName="ContentPresenter"
+                                                Storyboard.TargetProperty="Foreground">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Indeterminate">
+                                        <Storyboard>
+                                            <ObjectAnimationUsingKeyFrames
+                                                Storyboard.TargetName="ActiveSurface"
+                                                Storyboard.TargetProperty="Background">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource ServiceRailToggleTransparentBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                            <ObjectAnimationUsingKeyFrames
+                                                Storyboard.TargetName="ActiveSurface"
+                                                Storyboard.TargetProperty="BorderBrush">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource ServiceRailToggleTransparentBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                            <ObjectAnimationUsingKeyFrames
+                                                Storyboard.TargetName="ContentPresenter"
+                                                Storyboard.TargetProperty="Foreground">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                        </Storyboard>
+                                    </VisualState>
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="FocusStates">
+                                    <VisualState x:Name="Unfocused">
+                                        <Storyboard>
+                                            <DoubleAnimation
+                                                Storyboard.TargetName="FocusVisualPrimary"
+                                                Storyboard.TargetProperty="Opacity"
+                                                To="0"
+                                                Duration="0" />
+                                            <DoubleAnimation
+                                                Storyboard.TargetName="FocusVisualSecondary"
+                                                Storyboard.TargetProperty="Opacity"
+                                                To="0"
+                                                Duration="0" />
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Focused">
+                                        <Storyboard>
+                                            <DoubleAnimation
+                                                Storyboard.TargetName="FocusVisualPrimary"
+                                                Storyboard.TargetProperty="Opacity"
+                                                To="1"
+                                                Duration="0" />
+                                            <DoubleAnimation
+                                                Storyboard.TargetName="FocusVisualSecondary"
+                                                Storyboard.TargetProperty="Opacity"
+                                                To="1"
+                                                Duration="0" />
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="PointerFocused">
+                                        <Storyboard>
+                                            <DoubleAnimation
+                                                Storyboard.TargetName="FocusVisualPrimary"
+                                                Storyboard.TargetProperty="Opacity"
+                                                To="0"
+                                                Duration="0" />
+                                            <DoubleAnimation
+                                                Storyboard.TargetName="FocusVisualSecondary"
+                                                Storyboard.TargetProperty="Opacity"
+                                                To="0"
+                                                Duration="0" />
+                                        </Storyboard>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Page.Resources>
 
     <Grid RowDefinitions="*,Auto">
@@ -361,13 +585,11 @@
                                                                     Padding="0"
                                                                     VerticalAlignment="Center"
                                                                     AutomationProperties.Name="Show logs"
-                                                                    Background="Transparent"
-                                                                    BorderThickness="0"
                                                                     IsChecked="{x:Bind IsLogVisible, Mode=TwoWay}"
+                                                                    Style="{StaticResource ServiceRailVisibilityToggleButton}"
                                                                     ToolTipService.ToolTip="Show this service in the combined log">
                                                                     <FontIcon
                                                                         FontSize="13"
-                                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                                         Glyph="{x:Bind EyeGlyph, Mode=OneWay}" />
                                                                 </ToggleButton>
                                                                 <Button
@@ -501,85 +723,90 @@
 
                             <Border
                                 Grid.Row="1"
-                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8">
+                                Background="Transparent"
+                                BorderBrush="Transparent"
+                                BorderThickness="0">
                                 <Grid>
 
                                     <!--  Combined mode: single merged log surface  -->
-                                    <ListView
-                                        x:Name="DashboardLogList"
-                                        Padding="8,6"
-                                        HorizontalAlignment="Stretch"
-                                        ItemsSource="{x:Bind ViewModel.DashboardLines, Mode=OneWay}"
-                                        ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                                        ScrollViewer.HorizontalScrollMode="Enabled"
-                                        SelectionMode="None"
-                                        ShowsScrollingPlaceholders="False"
+                                    <Border
+                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
                                         Visibility="{x:Bind ViewModel.IsCombinedMode, Mode=OneWay}">
-                                        <ListView.ItemContainerStyle>
-                                            <Style TargetType="ListViewItem">
-                                                <Setter Property="MinHeight" Value="0" />
-                                                <Setter Property="Padding" Value="0,1" />
-                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                            </Style>
-                                        </ListView.ItemContainerStyle>
-                                        <ListView.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:LogLineViewModel">
-                                                <Grid ColumnDefinitions="Auto,Auto,*">
-                                                    <TextBlock
-                                                        VerticalAlignment="Top"
-                                                        FontFamily="Cascadia Mono,Consolas"
-                                                        FontSize="12"
-                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                        Text="{x:Bind TimestampText, Mode=OneWay}" />
-                                                    <Grid
-                                                        Grid.Column="1"
-                                                        Width="84"
-                                                        Margin="10,1,10,0"
-                                                        VerticalAlignment="Top">
-                                                        <chrome:ServiceTag
-                                                            HorizontalAlignment="Stretch"
-                                                            ColorSlot="{x:Bind ColorSlot, Mode=OneWay}"
-                                                            DisplayName="{x:Bind ServiceId, Mode=OneWay}"
-                                                            ServiceId="{x:Bind ServiceId, Mode=OneWay}"
-                                                            Variant="Tag" />
-                                                    </Grid>
-                                                    <StackPanel Grid.Column="2">
-                                                        <RichTextBlock
+                                        <ListView
+                                            x:Name="DashboardLogList"
+                                            Padding="8,6"
+                                            HorizontalAlignment="Stretch"
+                                            ItemsSource="{x:Bind ViewModel.DashboardLines, Mode=OneWay}"
+                                            ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                            ScrollViewer.HorizontalScrollMode="Enabled"
+                                            SelectionMode="None"
+                                            ShowsScrollingPlaceholders="False">
+                                            <ListView.ItemContainerStyle>
+                                                <Style TargetType="ListViewItem">
+                                                    <Setter Property="MinHeight" Value="0" />
+                                                    <Setter Property="Padding" Value="0,1" />
+                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                </Style>
+                                            </ListView.ItemContainerStyle>
+                                            <ListView.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:LogLineViewModel">
+                                                    <Grid ColumnDefinitions="Auto,Auto,*">
+                                                        <TextBlock
+                                                            VerticalAlignment="Top"
                                                             FontFamily="Cascadia Mono,Consolas"
                                                             FontSize="12"
-                                                            IsTextSelectionEnabled="True"
-                                                            views:AnsiTextBehavior.DefaultForeground="{x:Bind Foreground}"
-                                                            views:AnsiTextBehavior.Text="{x:Bind Text}"
-                                                            views:AnsiTextBehavior.TraceUrl="{x:Bind TraceUrl}" />
-                                                        <Button
-                                                            Margin="14,0,0,0"
-                                                            Padding="4,0"
-                                                            HorizontalAlignment="Left"
-                                                            AutomationProperties.Name="{x:Bind ContinuationLabel, Mode=OneWay}"
-                                                            Background="Transparent"
-                                                            BorderThickness="0"
-                                                            Click="OnToggleLogContinuationClick"
-                                                            Content="{x:Bind ContinuationLabel, Mode=OneWay}"
-                                                            FontSize="11"
-                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                            Visibility="{x:Bind ContinuationButtonVisibility}" />
-                                                        <TextBlock
-                                                            Margin="30,0,0,2"
-                                                            FontFamily="Cascadia Mono,Consolas"
-                                                            FontSize="11"
                                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                            IsTextSelectionEnabled="True"
-                                                            Text="{x:Bind ContinuationText, Mode=OneWay}"
-                                                            TextWrapping="NoWrap"
-                                                            Visibility="{x:Bind ContinuationVisibility, Mode=OneWay}" />
-                                                    </StackPanel>
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ListView.ItemTemplate>
-                                    </ListView>
+                                                            Text="{x:Bind TimestampText, Mode=OneWay}" />
+                                                        <Grid
+                                                            Grid.Column="1"
+                                                            Width="84"
+                                                            Margin="10,1,10,0"
+                                                            VerticalAlignment="Top">
+                                                            <chrome:ServiceTag
+                                                                HorizontalAlignment="Stretch"
+                                                                ColorSlot="{x:Bind ColorSlot, Mode=OneWay}"
+                                                                DisplayName="{x:Bind ServiceId, Mode=OneWay}"
+                                                                ServiceId="{x:Bind ServiceId, Mode=OneWay}"
+                                                                Variant="Tag" />
+                                                        </Grid>
+                                                        <StackPanel Grid.Column="2">
+                                                            <RichTextBlock
+                                                                FontFamily="Cascadia Mono,Consolas"
+                                                                FontSize="12"
+                                                                IsTextSelectionEnabled="True"
+                                                                views:AnsiTextBehavior.DefaultForeground="{x:Bind Foreground}"
+                                                                views:AnsiTextBehavior.Text="{x:Bind Text}"
+                                                                views:AnsiTextBehavior.TraceUrl="{x:Bind TraceUrl}" />
+                                                            <Button
+                                                                Margin="14,0,0,0"
+                                                                Padding="4,0"
+                                                                HorizontalAlignment="Left"
+                                                                AutomationProperties.Name="{x:Bind ContinuationLabel, Mode=OneWay}"
+                                                                Background="Transparent"
+                                                                BorderThickness="0"
+                                                                Click="OnToggleLogContinuationClick"
+                                                                Content="{x:Bind ContinuationLabel, Mode=OneWay}"
+                                                                FontSize="11"
+                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                Visibility="{x:Bind ContinuationButtonVisibility}" />
+                                                            <TextBlock
+                                                                Margin="30,0,0,2"
+                                                                FontFamily="Cascadia Mono,Consolas"
+                                                                FontSize="11"
+                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                IsTextSelectionEnabled="True"
+                                                                Text="{x:Bind ContinuationText, Mode=OneWay}"
+                                                                TextWrapping="NoWrap"
+                                                                Visibility="{x:Bind ContinuationVisibility, Mode=OneWay}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ListView.ItemTemplate>
+                                        </ListView>
+                                    </Border>
 
                                     <!--
                                         Split mode: a responsive card grid — two columns on a

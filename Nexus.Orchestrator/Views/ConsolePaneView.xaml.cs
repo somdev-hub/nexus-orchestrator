@@ -19,16 +19,17 @@ public sealed partial class ConsolePaneView : UserControl
         new PropertyMetadata(null, OnPaneChanged));
 
     private ConsolePaneViewModel? _pane;
-    private ScrollViewer? _paneScroll;
-    private bool _scrollQueued;
+    private readonly LogTailFollower _follower;
 
     public ConsolePaneView()
     {
         InitializeComponent();
+        _follower = new LogTailFollower(PaneLogList, () => true, _ => { });
+
         Loaded += (_, _) =>
         {
             ApplyWrapState();
-            ScrollToEnd();
+            _follower.RequestTail();
         };
 
         // Catch every path that flips the toggle, including UI Automation.
@@ -67,34 +68,11 @@ public sealed partial class ConsolePaneView : UserControl
         }
 
         view.Bindings.Update();
-        view.ScrollToEnd();
+        view._follower.RequestTail();
     }
 
-    private void OnLinesChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_scrollQueued)
-        {
-            return;
-        }
-
-        _scrollQueued = true;
-        DispatcherQueue.TryEnqueue(
-            () =>
-            {
-                _scrollQueued = false;
-                ScrollToEnd();
-            });
-    }
-
-    private void ScrollToEnd()
-    {
-        if (_pane is null || _pane.Lines.Count == 0)
-        {
-            return;
-        }
-
-        PaneLogList.ScrollIntoView(_pane.Lines[^1]);
-    }
+    private void OnLinesChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        _follower.RequestTail();
 
     private void OnWrapChanged(DependencyObject sender, DependencyProperty dependencyProperty) =>
         ApplyWrapState();
@@ -113,11 +91,10 @@ public sealed partial class ConsolePaneView : UserControl
                     PaneLogList,
                     wrap ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto);
 
-                _paneScroll ??= LogTextWrap.FindDescendant<ScrollViewer>(PaneLogList);
-                if (_paneScroll is not null)
+                if (_follower.ScrollViewer is { } paneScroll)
                 {
-                    _paneScroll.HorizontalScrollMode = wrap ? ScrollMode.Disabled : ScrollMode.Enabled;
-                    _paneScroll.HorizontalScrollBarVisibility = wrap
+                    paneScroll.HorizontalScrollMode = wrap ? ScrollMode.Disabled : ScrollMode.Enabled;
+                    paneScroll.HorizontalScrollBarVisibility = wrap
                         ? ScrollBarVisibility.Disabled
                         : ScrollBarVisibility.Auto;
                 }
