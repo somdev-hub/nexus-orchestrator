@@ -199,8 +199,9 @@ public sealed class ServiceLogCardViewModel : ObservableObject
             treatStandardErrorAsError: Service.Definition.Kind != ServiceKind.Docker,
             highlight: highlight,
             traceUiUrl: traceUiUrl,
-            showTimestamps: true,
-            colorSlot: _owner.GetColorSlot(line.ServiceId));
+            showTimestamps: false,
+            colorSlot: _owner.GetColorSlot(line.ServiceId),
+            showTimestampColumn: _owner.ShowDashboardTimestamps);
 
     private readonly MainViewModel _owner;
 }

@@ -45,6 +45,12 @@ public sealed class OrchestratorSettings
     /// <summary>Whether log lines wrap in the dashboard surface.</summary>
     public bool IsDashboardWordWrapEnabled { get; set; } = true;
 
+    /// <summary>Whether timestamps are shown in the dashboard log surfaces.</summary>
+    public bool ShowDashboardTimestamps { get; set; } = true;
+
+    /// <summary>Whether timestamps are shown in the service detail log console.</summary>
+    public bool ShowTimestamps { get; set; }
+
     /// <summary>
     /// Split-mode pane widths as a comma-separated list of doubles (fractions of available width).
     /// Example: "0.5,0.5" for two equal panes.

@@ -65,6 +65,8 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     private bool _isDashboardLogPaused;
     private bool _isDashboardWordWrapEnabled = true;
     private bool _isDashboardAutoScrollEnabled = true;
+    private bool _showDashboardTimestamps = true;
+    private bool _showTimestamps;
     private string _dockerConnectionText = "Docker state unknown";
     private Geometry? _selectedSparkline;
     private readonly DispatcherTimer _statusMessageClearTimer;
@@ -527,6 +529,25 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
         set => SetProperty(ref _isDashboardWordWrapEnabled, value);
     }
 
+    /// <summary>
+    /// Whether the dashboard surfaces (Combined, Split and Services cards) show timestamps.
+    /// Toggling updates existing rows in place so follow-scrolling and scroll position survive.
+    /// </summary>
+    public bool ShowDashboardTimestamps
+    {
+        get => _showDashboardTimestamps;
+        set
+        {
+            if (!SetProperty(ref _showDashboardTimestamps, value))
+            {
+                return;
+            }
+
+            ApplyDashboardTimestampVisibility();
+            SaveDisplayPreferences();
+        }
+    }
+
     public bool IsDashboardAutoScrollEnabled
     {
         get => _isDashboardAutoScrollEnabled;
@@ -861,7 +882,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
             foreach (var line in _logs.GetSnapshot(pane.ServiceId).Where(options.Matches).TakeLast(LogPaneViewModel.MaxLines))
             {
-                pane.Append(line, showTimestamps: true, TraceUiUrl, _filterText);
+                pane.Append(line, showTimestamps: false, TraceUiUrl, _filterText);
             }
         }
     }
@@ -930,7 +951,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     {
         var pane = SplitPanes.FirstOrDefault(p => string.Equals(p.ServiceId, line.ServiceId, StringComparison.OrdinalIgnoreCase));
 
-        pane?.Append(line, showTimestamps: true, TraceUiUrl, _filterText);
+        pane?.Append(line, showTimestamps: false, TraceUiUrl, _filterText);
     }
 
     /// <summary>Appends a log line to the matching Services card, if any. UI thread only.</summary>
@@ -1169,7 +1190,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
     public bool HasTraceUi => !string.IsNullOrWhiteSpace(TraceUiUrl);
 
-    /// <summary>Whether timestamps are shown in the log console.</summary>
+    /// <summary>Whether timestamps are shown in the service detail log console.</summary>
     public bool ShowTimestamps
     {
         get => _showTimestamps;
@@ -1179,10 +1200,10 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             {
                 // Rebuild all visible log lines when the toggle changes.
                 RefreshLogLines();
+                SaveDisplayPreferences();
             }
         }
     }
-    private bool _showTimestamps;
 
     public bool IsServiceDetailOpen
     {
@@ -1233,6 +1254,8 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             _settings.Current.DashboardLogMode = DashboardLogMode;
             _settings.Current.IsDashboardAutoScrollEnabled = IsDashboardAutoScrollEnabled;
             _settings.Current.IsDashboardWordWrapEnabled = IsDashboardWordWrapEnabled;
+            _settings.Current.ShowDashboardTimestamps = ShowDashboardTimestamps;
+            _settings.Current.ShowTimestamps = ShowTimestamps;
             _settings.Save();
         }
 
@@ -1388,9 +1411,13 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             // because the previous session ended with the view scrolled back.
             IsDashboardAutoScrollEnabled = true;
             IsDashboardWordWrapEnabled = _settings.Current.IsDashboardWordWrapEnabled;
+            _showDashboardTimestamps = _settings.Current.ShowDashboardTimestamps;
+            _showTimestamps = _settings.Current.ShowTimestamps;
             NotifyLogModeProperties();
             OnPropertyChanged(nameof(IsDashboardAutoScrollEnabled));
             OnPropertyChanged(nameof(IsDashboardWordWrapEnabled));
+            OnPropertyChanged(nameof(ShowDashboardTimestamps));
+            OnPropertyChanged(nameof(ShowTimestamps));
         }
 
         try
@@ -2169,8 +2196,47 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             treatStandardErrorAsError: !isDocker,
             highlight: _filterText,
             traceUiUrl: TraceUiUrl,
-            showTimestamps: true,
-            colorSlot: GetColorSlot(line.ServiceId));
+            showTimestamps: false,
+            colorSlot: GetColorSlot(line.ServiceId),
+            showTimestampColumn: ShowDashboardTimestamps);
+    }
+
+    /// <summary>Applies the dashboard timestamp toggle to every already-materialized line.</summary>
+    private void ApplyDashboardTimestampVisibility()
+    {
+        foreach (var line in DashboardLines)
+        {
+            line.ShowTimestampColumn = ShowDashboardTimestamps;
+        }
+
+        foreach (var pane in SplitPanes)
+        {
+            foreach (var line in pane.Lines)
+            {
+                line.ShowTimestampColumn = ShowDashboardTimestamps;
+            }
+        }
+
+        foreach (var card in ServiceCards)
+        {
+            foreach (var line in card.Lines)
+            {
+                line.ShowTimestampColumn = ShowDashboardTimestamps;
+            }
+        }
+    }
+
+    /// <summary>Persists the two terminal timestamp toggles immediately.</summary>
+    private void SaveDisplayPreferences()
+    {
+        if (_settings is null)
+        {
+            return;
+        }
+
+        _settings.Current.ShowDashboardTimestamps = ShowDashboardTimestamps;
+        _settings.Current.ShowTimestamps = ShowTimestamps;
+        _settings.Save();
     }
 
     private void DrainDashboardPendingLines()

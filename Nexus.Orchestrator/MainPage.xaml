@@ -654,7 +654,7 @@
                             <Grid
                                 x:Name="LogToolbar"
                                 Margin="0"
-                                ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto"
+                                ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto"
                                 ColumnSpacing="8"
                                 RowDefinitions="Auto"
                                 RowSpacing="8">
@@ -695,20 +695,27 @@
                                     Content="{x:Bind ViewModel.DashboardPauseLabel, Mode=OneWay}"
                                     Visibility="{x:Bind ViewModel.IsCombinedMode, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
                                 <ToggleButton
-                                    x:Name="WrapLogsButton"
+                                    x:Name="DashboardTimestampsButton"
                                     Grid.Column="4"
+                                    AutomationProperties.Name="Show timestamps"
+                                    Content="Timestamps"
+                                    IsChecked="{x:Bind ViewModel.ShowDashboardTimestamps, Mode=TwoWay}"
+                                    ToolTipService.ToolTip="Show/hide timestamps in dashboard logs" />
+                                <ToggleButton
+                                    x:Name="WrapLogsButton"
+                                    Grid.Column="5"
                                     Content="Wrap"
                                     IsChecked="{x:Bind ViewModel.IsDashboardWordWrapEnabled, Mode=TwoWay}"
                                     Visibility="{x:Bind ViewModel.IsCombinedMode, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
                                 <Button
                                     x:Name="ClearLogsButton"
-                                    Grid.Column="5"
+                                    Grid.Column="6"
                                     Command="{x:Bind ViewModel.ClearDashboardLogsCommand}"
                                     Content="Clear"
                                     Visibility="{x:Bind ViewModel.IsCombinedMode, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
                                 <Button
                                     x:Name="JumpToLatestButton"
-                                    Grid.Column="6"
+                                    Grid.Column="7"
                                     Command="{x:Bind ViewModel.JumpToLatestCommand}"
                                     Content="Jump to latest"
                                     Visibility="{x:Bind ViewModel.IsSplitMode, Mode=OneWay}" />
@@ -759,7 +766,8 @@
                                                             FontFamily="Cascadia Mono,Consolas"
                                                             FontSize="12"
                                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                            Text="{x:Bind TimestampText, Mode=OneWay}" />
+                                                            Text="{x:Bind TimestampText, Mode=OneWay}"
+                                                            Visibility="{x:Bind TimestampVisibility, Mode=OneWay}" />
                                                         <Grid
                                                             Grid.Column="1"
                                                             Width="84"
@@ -968,7 +976,8 @@
                                                                                     FontFamily="Cascadia Mono,Consolas"
                                                                                     FontSize="12"
                                                                                     Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                                                    Text="{x:Bind TimestampText, Mode=OneWay}" />
+                                                                                    Text="{x:Bind TimestampText, Mode=OneWay}"
+                                                                                    Visibility="{x:Bind TimestampVisibility, Mode=OneWay}" />
                                                                                 <StackPanel Grid.Column="1">
                                                                                     <RichTextBlock
                                                                                         FontFamily="Cascadia Mono,Consolas"
@@ -1248,7 +1257,8 @@
                                                                                     FontFamily="Cascadia Mono,Consolas"
                                                                                     FontSize="12"
                                                                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                                    Text="{x:Bind TimestampText, Mode=OneWay}" />
+                                                                                    Text="{x:Bind TimestampText, Mode=OneWay}"
+                                                                                    Visibility="{x:Bind TimestampVisibility, Mode=OneWay}" />
                                                                                 <StackPanel Grid.Column="1" Margin="10,0,0,0">
                                                                                     <RichTextBlock
                                                                                         FontFamily="Cascadia Mono,Consolas"
@@ -1763,10 +1773,12 @@
                                 <SelectorBarItem Tag="3" Text="Error" />
                             </SelectorBar>
                             <ToggleButton
+                                x:Name="DetailTimestampsButton"
                                 Grid.Column="3"
+                                AutomationProperties.Name="Show timestamps"
                                 Content="Timestamps"
                                 IsChecked="{x:Bind ViewModel.ShowTimestamps, Mode=TwoWay}"
-                                ToolTipService.ToolTip="Show/hide timestamps in log lines" />
+                                ToolTipService.ToolTip="Show/hide timestamps in this service's log lines" />
                             <ToggleButton
                                 x:Name="ServicesWrapToggle"
                                 Grid.Column="4"

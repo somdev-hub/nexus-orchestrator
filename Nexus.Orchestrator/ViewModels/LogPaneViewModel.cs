@@ -139,7 +139,8 @@ public sealed class LogPaneViewModel : ObservableObject
             highlight: highlight,
             traceUiUrl: traceUiUrl,
             showTimestamps: showTimestamps,
-            colorSlot: _owner.GetColorSlot(line.ServiceId)));
+            colorSlot: _owner.GetColorSlot(line.ServiceId),
+            showTimestampColumn: _owner.ShowDashboardTimestamps));
 
         while (Lines.Count > MaxLines)
         {

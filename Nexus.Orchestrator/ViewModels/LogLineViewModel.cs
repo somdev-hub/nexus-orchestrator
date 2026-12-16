@@ -30,6 +30,7 @@ public sealed class LogLineViewModel : ObservableObject
     private readonly bool _standardErrorIsError;
     private readonly string[] _continuation;
     private bool _isExpanded;
+    private bool _showTimestampColumn;
 
     public LogLineViewModel(
         LogLine line,
@@ -38,9 +39,11 @@ public sealed class LogLineViewModel : ObservableObject
         string? highlight = null,
         string? traceUiUrl = null,
         bool showTimestamps = false,
-        int colorSlot = 0)
+        int colorSlot = 0,
+        bool showTimestampColumn = true)
     {
         ColorSlot = colorSlot;
+        _showTimestampColumn = showTimestampColumn;
         Timestamp = line.Timestamp.ToLocalTime();
         ServiceId = line.ServiceId;
         Text = showTimestamps
@@ -75,6 +78,26 @@ public sealed class LogLineViewModel : ObservableObject
     public DateTimeOffset Timestamp { get; }
 
     public string TimestampText => Timestamp.ToString("HH:mm:ss");
+
+    /// <summary>
+    /// Whether the dashboard templates show their dedicated timestamp column for this line.
+    /// The detail and compact-console templates embed the timestamp in <see cref="Text"/>
+    /// instead, controlled by their own toggle.
+    /// </summary>
+    public bool ShowTimestampColumn
+    {
+        get => _showTimestampColumn;
+        set
+        {
+            if (SetProperty(ref _showTimestampColumn, value))
+            {
+                OnPropertyChanged(nameof(TimestampVisibility));
+            }
+        }
+    }
+
+    public Visibility TimestampVisibility =>
+        _showTimestampColumn ? Visibility.Visible : Visibility.Collapsed;
 
     public string ServiceId { get; }
 

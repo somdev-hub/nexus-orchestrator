@@ -22,11 +22,11 @@ namespace Nexus.Orchestrator;
 
 public sealed partial class MainPage : Page
 {
-    /// <summary>Toolbar width that still fits mode tabs, level tabs and four actions on one line.</summary>
-    private const double ToolbarSingleLineWidth = 980;
+    /// <summary>Toolbar width that still fits mode tabs, level tabs and the log actions on one line.</summary>
+    private const double ToolbarSingleLineWidth = 1000;
 
-    /// <summary>Toolbar width that still fits the level tabs and actions on a second line.</summary>
-    private const double ToolbarTwoRowWidth = 580;
+    /// <summary>Toolbar width that still fits the level tabs and log actions on a second line.</summary>
+    private const double ToolbarTwoRowWidth = 690;
 
     private LogTailFollower? _logFollower;
     private bool _followTail = true;
@@ -129,8 +129,8 @@ public sealed partial class MainPage : Page
     }
 
     /// <summary>
-    /// Lays the log toolbar out for the available width. A single line needs roughly 980 px for
-    /// the mode tabs, level tabs and four actions; below that the controls move onto extra rows
+    /// Lays the log toolbar out for the available width. A single line needs roughly 1080 px for
+    /// the mode tabs, level tabs and log actions; below that the controls move onto extra rows
     /// instead of colliding or clipping at the right edge.
     /// </summary>
     private void SyncToolbarLayout(double width)
@@ -142,22 +142,23 @@ public sealed partial class MainPage : Page
 
         var singleLine = width >= ToolbarSingleLineWidth;
         var twoRows = !singleLine && width >= ToolbarTwoRowWidth;
-        EnsureToolbarRowCount(singleLine ? 1 : twoRows ? 2 : 6);
+        EnsureToolbarRowCount(singleLine ? 1 : twoRows ? 2 : 8);
 
         // The filter box keeps the whole width whenever the toolbar is stacked.
         Grid.SetRow(FilterLogsBox, singleLine || twoRows ? 0 : 1);
         Grid.SetColumn(FilterLogsBox, singleLine || twoRows ? 1 : 0);
-        Grid.SetColumnSpan(FilterLogsBox, singleLine || twoRows ? 1 : 7);
-        Grid.SetColumnSpan(DashboardLogModeSelector, singleLine || twoRows ? 1 : 7);
+        Grid.SetColumnSpan(FilterLogsBox, singleLine || twoRows ? 1 : 8);
+        Grid.SetColumnSpan(DashboardLogModeSelector, singleLine || twoRows ? 1 : 8);
 
         if (singleLine)
         {
             Grid.SetColumnSpan(JumpToLatestButton, 1);
             Place(DashboardLevelSelector, 0, 2);
             Place(PauseLogsButton, 0, 3);
-            Place(WrapLogsButton, 0, 4);
-            Place(ClearLogsButton, 0, 5);
-            Place(JumpToLatestButton, 0, 6);
+            Place(DashboardTimestampsButton, 0, 4);
+            Place(WrapLogsButton, 0, 5);
+            Place(ClearLogsButton, 0, 6);
+            Place(JumpToLatestButton, 0, 7);
             return;
         }
 
@@ -165,22 +166,27 @@ public sealed partial class MainPage : Page
         {
             Grid.SetColumnSpan(JumpToLatestButton, 1);
             Place(DashboardLevelSelector, 1, 0);
-            Place(PauseLogsButton, 1, 1);
-            Place(WrapLogsButton, 1, 2);
-            Place(ClearLogsButton, 1, 3);
-            Place(JumpToLatestButton, 1, 4);
+            // Keep the action buttons in fixed columns after the star column so they stay
+            // grouped together at the right instead of Pause being isolated inside the filter's
+            // star-sized column.
+            Place(PauseLogsButton, 1, 2);
+            Place(DashboardTimestampsButton, 1, 3);
+            Place(WrapLogsButton, 1, 4);
+            Place(ClearLogsButton, 1, 5);
+            Place(JumpToLatestButton, 1, 6);
             return;
         }
 
-        // Too narrow for one action row: level tabs, then the actions two per row. "Jump to
-        // latest" takes a row of its own so its label never clips in the narrowest window.
+        // Too narrow for one action row: give each control its own row so none of them land in
+        // the star column and drift away from the rest.
         Place(DashboardLevelSelector, 2, 0);
-        Place(PauseLogsButton, 3, 0);
-        Place(WrapLogsButton, 3, 1);
-        Place(ClearLogsButton, 4, 0);
-        Place(JumpToLatestButton, 5, 0);
+        Place(DashboardTimestampsButton, 3, 0);
+        Place(PauseLogsButton, 4, 0);
+        Place(WrapLogsButton, 5, 0);
+        Place(ClearLogsButton, 6, 0);
+        Place(JumpToLatestButton, 7, 0);
 
-        Grid.SetColumnSpan(JumpToLatestButton, 7);
+        Grid.SetColumnSpan(JumpToLatestButton, 1);
 
         static void Place(FrameworkElement element, int row, int column)
         {
@@ -1497,40 +1503,6 @@ public sealed partial class MainPage : Page
 
         ApplySplitPaneWrap(listView);
         RequestTailForList(listView);
-    }
-
-    /// <summary>Diagnostics: per-row wrap state of a Split pane list.</summary>
-    private void DumpSplitWrap(ListView listView)
-    {
-        try
-        {
-            var builder = new System.Text.StringBuilder();
-            builder.Append($"{DateTime.Now:HH:mm:ss.fff} pane={(listView.DataContext is LogPaneViewModel p ? p.ServiceId : "?")} items={listView.Items.Count} listW={listView.ActualWidth:0.#} wrap={ViewModel.IsDashboardWordWrapEnabled}");
-
-            var start = Math.Max(0, listView.Items.Count - 6);
-            for (var i = start; i < listView.Items.Count; i++)
-            {
-                var container = listView.ContainerFromItem(listView.Items[i]) as ListViewItem;
-                if (container is null)
-                {
-                    builder.Append($" [{i}:no-container]");
-                    continue;
-                }
-
-                var rich = LogTextWrap.FindDescendant<RichTextBlock>(container);
-                builder.Append(rich is null
-                    ? $" [{i}:no-richtext]"
-                    : $" [{i}:{rich.TextWrapping},max={rich.MaxWidth:0.#},w={rich.ActualWidth:0.#},h={rich.ActualHeight:0.#}]");
-            }
-
-            System.IO.File.AppendAllText(
-                @"C:\Users\ariel\AppData\Local\Temp\opencode\split-wrap.txt",
-                builder.AppendLine().ToString());
-        }
-        catch
-        {
-            // Diagnostics only.
-        }
     }
 
     private void OnSplitPaneLogListSizeChanged(object sender, SizeChangedEventArgs e)
